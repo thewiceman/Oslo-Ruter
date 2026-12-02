@@ -114,7 +114,7 @@ function fetchStopCalls(stopId, mode) {
   var modesQuery = mode === "rail" ? "RAIL" : "BUS, COACH";
   var q = "query { stopPlace(id: \"" + stopId + "\") { estimatedCalls(timeRange: " + getEndOfDaySeconds() + ", numberOfDepartures: 250, whiteListedModes: [" + modesQuery + "]) { aimedArrivalTime expectedArrivalTime aimedDepartureTime expectedDepartureTime quay { publicCode } destinationDisplay { frontText } serviceJourney { operator { name } line { publicCode name authority { name } } estimatedCalls { quay { stopPlace { id name } } } } } } }";
 
-  return fetch("https://entur.io", {
+  return fetch("https://" + "api.entur.io/journey-planner/v3/graphql", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
