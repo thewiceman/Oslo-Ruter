@@ -111,20 +111,41 @@ function isForeignMatch(call, mode) {
 }
 
 function fetchStopCalls(stopId, mode) {
-  var q = "query { stopPlace(id: \"" + stopId + "\") { estimatedCalls(timeRange: " + getEndOfDaySeconds() + ", numberOfDepartures: 250, arrival: " + (currentDir === "arrival") + ", departure: " + (currentDir === "departure") + ", whiteListedModes: [" + mode + "]) { aimedArrivalTime expectedArrivalTime aimedDepartureTime expectedDepartureTime quay { publicCode } destinationDisplay { frontText } serviceJourney { operator { name } line { publicCode name authority { name } } estimatedCalls { quay { stopPlace { name } } } } } } }";
+  var modesQuery = mode === "rail" ? "RAIL" : "BUS, COACH";
+  var q = "query { stopPlace(id: \"" + stopId + "\") { estimatedCalls(timeRange: " + getEndOfDaySeconds() + ", numberOfDepartures: 250, whiteListedModes: [" + modesQuery + "]) { aimedArrivalTime expectedArrivalTime aimedDepartureTime expectedDepartureTime quay { publicCode } destinationDisplay { frontText } serviceJourney { operator { name } line { publicCode name authority { name } } estimatedCalls { quay { stopPlace { id name } } } } } } }";
+
   return fetch("https://entur.io", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "ET-Client-Name": "personlig-utenlandsoversikt-oslo" },
+    headers: {
+      "Content-Type": "application/json",
+      "ET-Client-Name": "personlig-utenlandsoversikt-oslo"
+    },
     body: JSON.stringify({ query: q })
-  }).then(function(r) { return r.json(); }).then(function(j) {
+  }).then(function(r) {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(j) {
+    if (j.errors) throw new Error(j.errors[0].message);
     var raw = (j && j.data && j.data.stopPlace && j.data.stopPlace.estimatedCalls) || [];
-    return raw.filter(function(c) { return isForeignMatch(c, mode); }).map(function(c) {
+
+    return raw.filter(function(c) {
+      var stops = (c.serviceJourney && c.serviceJourney.estimatedCalls) || [];
+      if (!stops.length) return false;
+
+      var firstId = stops[0].quay && stops[0].quay.stopPlace && stops[0].quay.stopPlace.id;
+      var lastId = stops[stops.length - 1].quay && stops[stops.length - 1].quay.stopPlace && stops[stops.length - 1].quay.stopPlace.id;
+
+      // Sjekk om turen starter her (avgang) eller ender her (ankomst)
+      var isDirMatch = currentDir === "departure" ? (firstId === stopId) : (lastId === stopId);
+      return isDirMatch && isForeignMatch(c, mode);
+    }).map(function(c) {
       var aimed = currentDir === "arrival" ? c.aimedArrivalTime : c.aimedDepartureTime;
       var exp = currentDir === "arrival" ? c.expectedArrivalTime : c.expectedDepartureTime;
       var stops = (c.serviceJourney && c.serviceJourney.estimatedCalls) || [];
       var orig = (stops[0] && stops[0].quay && stops[0].quay.stopPlace) ? stops[0].quay.stopPlace.name : "";
       var lastS = stops[stops.length - 1];
       var endN = (c.destinationDisplay && c.destinationDisplay.frontText) || ((lastS && lastS.quay && lastS.quay.stopPlace) ? lastS.quay.stopPlace.name : "");
+
       return {
         mode: mode,
         terminal: mode === "rail" ? "Oslo S" : "Oslo bussterminal",
@@ -138,6 +159,7 @@ function fetchStopCalls(stopId, mode) {
     });
   });
 }
+
 
 function showMsg(txt) {
   var el = document.getElementById("list");
