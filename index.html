@@ -3,7 +3,7 @@
 <html lang="no">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Utenlandstrafikk Oslo</title>
 
 <style>
@@ -14,9 +14,9 @@
   --text:#f8fafc;
   --muted:#94a3b8;
   --accent:#38bdf8;
-  --bus:#22c55e;
-  --rail:#f59e0b;
-  --delay:#ef4444;
+  --green:#22c55e;
+  --orange:#f59e0b;
+  --red:#ef4444;
 }
 
 * {
@@ -30,7 +30,7 @@ body {
   background:var(--bg);
   color:var(--text);
   padding:16px;
-  max-width:760px;
+  max-width:780px;
   margin:auto;
 }
 
@@ -50,7 +50,7 @@ h1 {
   display:flex;
   flex-direction:column;
   gap:10px;
-  margin-bottom:15px;
+  margin-bottom:14px;
 }
 
 .btn-group {
@@ -78,7 +78,7 @@ h1 {
   color:#0f172a;
 }
 
-.time-navigation {
+.navigation {
   display:grid;
   grid-template-columns:1fr 1fr;
   gap:10px;
@@ -90,7 +90,7 @@ h1 {
   border:1px solid var(--border);
   color:var(--text);
   border-radius:7px;
-  padding:9px;
+  padding:10px;
   cursor:pointer;
   font-size:.85rem;
 }
@@ -120,17 +120,31 @@ h1 {
 .list {
   display:flex;
   flex-direction:column;
-  gap:8px;
+  gap:9px;
 }
 
-.row {
+.trip {
   background:var(--card);
   border:1px solid var(--border);
   border-radius:10px;
+  overflow:hidden;
+}
+
+.trip-summary {
+  list-style:none;
+  cursor:pointer;
   padding:13px;
   display:flex;
   align-items:center;
   gap:12px;
+}
+
+.trip-summary::-webkit-details-marker {
+  display:none;
+}
+
+.trip-summary:hover {
+  background:rgba(255,255,255,.025);
 }
 
 .time-col {
@@ -142,32 +156,40 @@ h1 {
   font-weight:bold;
 }
 
-.delayed-text { color:var(--delay); }
-
-.aimed {
+.old-time {
   color:var(--muted);
   font-size:.75rem;
   text-decoration:line-through;
+  margin-top:2px;
 }
 
-.info-col {
+.delayed { color:var(--red); }
+
+.trip-info {
   flex:1;
   min-width:0;
 }
 
-.dest {
+.trip-title {
   font-size:1rem;
   font-weight:bold;
   overflow-wrap:anywhere;
 }
 
+.trip-destination {
+  font-size:.8rem;
+  color:var(--muted);
+  margin-top:3px;
+}
+
 .meta {
   color:var(--muted);
-  font-size:.78rem;
-  margin-top:5px;
+  font-size:.77rem;
+  margin-top:6px;
   display:flex;
   flex-wrap:wrap;
   gap:6px;
+  align-items:center;
 }
 
 .badge {
@@ -179,21 +201,124 @@ h1 {
 
 .badge.bus {
   background:rgba(34,197,94,.18);
-  color:var(--bus);
+  color:var(--green);
 }
 
 .badge.rail {
   background:rgba(245,158,11,.18);
-  color:var(--rail);
+  color:var(--orange);
 }
 
-.msg {
+.platform {
+  color:var(--accent);
+  font-weight:bold;
+}
+
+.chevron {
+  color:var(--muted);
+  font-size:1.2rem;
+  transition:transform .2s;
+}
+
+.trip[open] .chevron {
+  transform:rotate(180deg);
+}
+
+.trip-details {
+  border-top:1px solid var(--border);
+  padding:14px;
+}
+
+.details-heading {
+  font-size:.8rem;
+  font-weight:bold;
+  color:var(--accent);
+  margin-bottom:12px;
+}
+
+.route {
+  display:flex;
+  flex-direction:column;
+}
+
+.route-stop {
+  display:grid;
+  grid-template-columns:55px 18px 1fr;
+  gap:7px;
+  min-height:49px;
+}
+
+.route-time {
+  font-size:.78rem;
+  color:var(--muted);
+  padding-top:2px;
+  text-align:right;
+}
+
+.route-marker {
+  position:relative;
+  display:flex;
+  justify-content:center;
+}
+
+.route-marker:before {
+  content:"";
+  position:absolute;
+  width:2px;
+  height:100%;
+  background:var(--border);
+}
+
+.route-stop:last-child .route-marker:before {
+  height:10px;
+}
+
+.dot {
+  position:relative;
+  z-index:1;
+  width:9px;
+  height:9px;
+  border-radius:50%;
+  background:var(--muted);
+  margin-top:4px;
+}
+
+.route-stop.origin .dot {
+  background:var(--green);
+}
+
+.route-stop.final .dot {
+  background:var(--accent);
+  width:11px;
+  height:11px;
+}
+
+.stop-name {
+  font-size:.85rem;
+  font-weight:600;
+}
+
+.stop-meta {
+  font-size:.72rem;
+  color:var(--muted);
+  margin-top:3px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+}
+
+.stop-platform {
+  color:var(--accent);
+}
+
+.empty {
   text-align:center;
   padding:30px 15px;
   color:var(--muted);
   background:var(--card);
   border:1px solid var(--border);
   border-radius:10px;
+  line-height:1.5;
 }
 
 .debug {
@@ -215,9 +340,11 @@ h1 {
 
 .error { color:#f87171; }
 
-@media(max-width:420px) {
-  .btn-group button { font-size:.75rem; }
-  .row { padding:11px 9px; }
+@media(max-width:430px) {
+  .btn-group button { font-size:.73rem; }
+  .trip-summary { padding:11px 9px; gap:8px; }
+  .time-col { min-width:57px; }
+  .trip-title { font-size:.92rem; }
 }
 </style>
 </head>
@@ -246,16 +373,22 @@ h1 {
 
 </div>
 
-<div class="time-navigation">
-  <button class="nav-btn" id="previousBtn">← Vis tidligere</button>
-  <button class="nav-btn" id="nextBtn">Vis seinere →</button>
+<div class="navigation">
+  <button class="nav-btn" id="previousBtn">
+    ← Vis tidligere
+  </button>
+  <button class="nav-btn" id="nextBtn">
+    Vis seinere →
+  </button>
 </div>
 
 <div class="period" id="periodText"></div>
 
 <div class="status-bar">
   <span id="statusText">Henter ruter...</span>
-  <button class="refresh-btn" id="refreshBtn">Oppdater</button>
+  <button class="refresh-btn" id="refreshBtn">
+    Oppdater
+  </button>
 </div>
 
 <div id="list" class="list"></div>
@@ -270,7 +403,7 @@ h1 {
 <script>
 
 // ==========================================
-// INNSTILLINGER
+// 1. INNSTILLINGER
 // ==========================================
 
 var API_URL =
@@ -288,11 +421,12 @@ var STOP_BUSSTERMINAL =
 var WINDOW_HOURS = 6;
 var WINDOW_SECONDS = WINDOW_HOURS * 3600;
 
-// Start med inneværende seks-timersperiode.
 var now = new Date();
 
 var currentStart = new Date(now);
+
 currentStart.setMinutes(0,0,0);
+
 currentStart.setHours(
   Math.floor(currentStart.getHours() / WINDOW_HOURS) *
   WINDOW_HOURS
@@ -300,11 +434,12 @@ currentStart.setHours(
 
 var currentDir = "arrival";
 var currentMode = "all";
+
 var requestNumber = 0;
 
 
 // ==========================================
-// UTENLANDSKE DESTINASJONER
+// 2. UTENLANDSKE STEDER
 // ==========================================
 
 var FOREIGN_KW = [
@@ -336,11 +471,11 @@ var FOREIGN_KW = [
   "københavn",
   "köpenhamn",
   "kastrup",
+  "copenhagen",
   "hamburg",
   "berlin",
   "praha",
   "prag",
-  "copenhagen",
   "germany",
   "sweden",
   "denmark"
@@ -348,7 +483,7 @@ var FOREIGN_KW = [
 
 
 // ==========================================
-// HJELPEFUNKSJONER
+// 3. HJELPEFUNKSJONER
 // ==========================================
 
 function normalize(value) {
@@ -360,21 +495,25 @@ function normalize(value) {
 }
 
 function containsForeign(text) {
+
   var value = normalize(text);
 
   return FOREIGN_KW.some(function(word) {
-    return value.indexOf(normalize(word)) !== -1;
+    return value.includes(normalize(word));
   });
 }
 
 function formatTime(date) {
-  return date.toLocaleTimeString("no-NO",{
+  if (!date) return "–";
+
+  return new Date(date).toLocaleTimeString("no-NO",{
     hour:"2-digit",
     minute:"2-digit"
   });
 }
 
 function formatDate(date) {
+
   return date.toLocaleDateString("no-NO",{
     weekday:"short",
     day:"2-digit",
@@ -383,34 +522,44 @@ function formatDate(date) {
 }
 
 function formatPeriod() {
+
   var end = new Date(
-    currentStart.getTime() + WINDOW_SECONDS * 1000
+    currentStart.getTime() +
+    WINDOW_SECONDS * 1000
   );
 
   document.getElementById("periodText").textContent =
     formatDate(currentStart) + " • " +
     formatTime(currentStart) + " – " +
     formatTime(end);
-
-  document.getElementById("previousBtn").disabled =
-    currentStart.getTime() <=
-    new Date(2020,0,1).getTime();
 }
 
 function showMessage(message) {
+
   var list = document.getElementById("list");
+
   list.textContent = "";
 
   var div = document.createElement("div");
-  div.className = "msg";
+
+  div.className = "empty";
   div.textContent = message;
 
   list.appendChild(div);
 }
 
+function safeDate(value) {
+
+  if (!value) return null;
+
+  var d = new Date(value);
+
+  return isNaN(d.getTime()) ? null : d;
+}
+
 
 // ==========================================
-// OPERATØRFILTER
+// 4. OPERATØRER
 // ==========================================
 
 function getOperatorInfo(call) {
@@ -424,6 +573,7 @@ function getOperatorInfo(call) {
   var authorityName = authority.name || "";
   var lineName = line.name || "";
   var lineCode = line.publicCode || "";
+
   var combined = normalize(
     operatorName + " " +
     authorityName + " " +
@@ -431,33 +581,77 @@ function getOperatorInfo(call) {
     lineCode
   );
 
-  var bus =
+  var isBus =
     combined.includes("flixbus") ||
     combined.includes("bus4you") ||
     combined.includes("vy bus4");
 
-  var rail =
+  var isRail =
     combined.includes("snalltaget") ||
     combined.includes("sj") ||
     combined.includes("vy") ||
     combined.includes("nordic re");
 
   return {
-    bus:bus,
-    rail:rail,
-    name:operatorName || authorityName || lineName,
-    line:lineCode
+    bus:isBus,
+    rail:isRail,
+    name:operatorName || authorityName || lineName || "Ukjent operatør",
+    line:lineCode,
+    lineName:lineName
   };
 }
 
 
 // ==========================================
-// GRAPHQL-SPØRRING
+// 5. STOPPESTEDER FRA ENTUR
 // ==========================================
 
-function createQuery(stopId, mode) {
+function getStopName(call) {
 
-  var modes = mode === "rail"
+  if (!call || !call.quay) return "Ukjent stopp";
+
+  var quay = call.quay;
+
+  return (
+    quay.stopPlace &&
+    quay.stopPlace.name
+  ) || quay.name || "Ukjent stopp";
+}
+
+function getPlatform(call) {
+
+  if (!call || !call.quay) return "";
+
+  var quay = call.quay;
+
+  return quay.publicCode || "";
+}
+
+function getCallTime(call, type) {
+
+  if (!call) return null;
+
+  var expected =
+    type === "arrival"
+      ? call.expectedArrivalTime
+      : call.expectedDepartureTime;
+
+  var aimed =
+    type === "arrival"
+      ? call.aimedArrivalTime
+      : call.aimedDepartureTime;
+
+  return safeDate(expected || aimed);
+}
+
+
+// ==========================================
+// 6. GRAPHQL-SPØRRING
+// ==========================================
+
+function createQuery(stopId,mode) {
+
+  var transportModes = mode === "rail"
     ? "rail"
     : "bus, coach";
 
@@ -465,22 +659,22 @@ function createQuery(stopId, mode) {
     ? "arrivals"
     : "departures";
 
-  var startTime = currentStart.toISOString();
-
   return `
     query {
+
       stopPlace(id: "${stopId}") {
 
         estimatedCalls(
-          startTime: "${startTime}"
+          startTime: "${currentStart.toISOString()}"
           timeRange: ${WINDOW_SECONDS}
           numberOfDepartures: 500
           arrivalDeparture: ${direction}
-          whiteListedModes: [${modes}]
+          whiteListedModes: [${transportModes}]
         ) {
 
           aimedArrivalTime
           expectedArrivalTime
+
           aimedDepartureTime
           expectedDepartureTime
 
@@ -488,21 +682,22 @@ function createQuery(stopId, mode) {
           cancellation
           forBoarding
           forAlighting
+          stopPositionInPattern
 
           quay {
+            id
+            name
             publicCode
+
             stopPlace {
               id
               name
             }
           }
 
-          destinationDisplay {
-            frontText
-          }
-
           serviceJourney {
 
+            id
             publicCode
 
             operator {
@@ -512,17 +707,26 @@ function createQuery(stopId, mode) {
             line {
               publicCode
               name
+
               authority {
                 name
               }
             }
-
           }
 
           serviceJourneyEstimatedCalls {
 
             first {
+              stopPositionInPattern
+              aimedArrivalTime
+              expectedArrivalTime
+              aimedDepartureTime
+              expectedDepartureTime
+
               quay {
+                id
+                name
+                publicCode
                 stopPlace {
                   id
                   name
@@ -531,7 +735,16 @@ function createQuery(stopId, mode) {
             }
 
             last {
+              stopPositionInPattern
+              aimedArrivalTime
+              expectedArrivalTime
+              aimedDepartureTime
+              expectedDepartureTime
+
               quay {
+                id
+                name
+                publicCode
                 stopPlace {
                   id
                   name
@@ -539,6 +752,41 @@ function createQuery(stopId, mode) {
               }
             }
 
+            previous {
+              stopPositionInPattern
+              aimedArrivalTime
+              expectedArrivalTime
+              aimedDepartureTime
+              expectedDepartureTime
+
+              quay {
+                id
+                name
+                publicCode
+                stopPlace {
+                  id
+                  name
+                }
+              }
+            }
+
+            next {
+              stopPositionInPattern
+              aimedArrivalTime
+              expectedArrivalTime
+              aimedDepartureTime
+              expectedDepartureTime
+
+              quay {
+                id
+                name
+                publicCode
+                stopPlace {
+                  id
+                  name
+                }
+              }
+            }
           }
         }
       }
@@ -548,22 +796,184 @@ function createQuery(stopId, mode) {
 
 
 // ==========================================
-// HENT DATA FRA ENTUR
+// 7. BYGG EN HEL REISE
 // ==========================================
 
-function fetchStopCalls(stopId, mode) {
+function buildTrip(call,mode) {
+
+  var sj = call.serviceJourney || {};
+  var route = call.serviceJourneyEstimatedCalls || {};
+
+  var operator = getOperatorInfo(call);
+
+  if (mode === "bus" && !operator.bus) return null;
+  if (mode === "rail" && !operator.rail) return null;
+
+  var first = route.first || null;
+  var last = route.last || null;
+
+  if (!first || !last) return null;
+
+  var origin = getStopName(first);
+  var destination = getStopName(last);
+
+  // Utenlandsk rute identifiseres ut fra
+  // hele reisens faktiske start og slutt.
+
+  var routeText =
+    origin + " " +
+    destination + " " +
+    operator.name + " " +
+    operator.line + " " +
+    operator.lineName;
+
+  if (!containsForeign(routeText)) return null;
+
+  var currentTime = currentDir === "arrival"
+    ? getCallTime(call,"arrival")
+    : getCallTime(call,"departure");
+
+  var aimedTime = safeDate(
+    currentDir === "arrival"
+      ? call.aimedArrivalTime
+      : call.aimedDepartureTime
+  );
+
+  if (!currentTime) return null;
+
+  // Samle stoppene før/etter det aktuelle
+  // stoppet i den samme togreisen.
+
+  var previous = route.previous || [];
+  var next = route.next || [];
+
+  var currentStop = {
+    stopPositionInPattern:call.stopPositionInPattern,
+    aimedArrivalTime:call.aimedArrivalTime,
+    expectedArrivalTime:call.expectedArrivalTime,
+    aimedDepartureTime:call.aimedDepartureTime,
+    expectedDepartureTime:call.expectedDepartureTime,
+    quay:call.quay
+  };
+
+  var stops;
+
+  if (currentDir === "arrival") {
+
+    stops = previous.concat([currentStop]);
+
+  } else {
+
+    stops = [currentStop].concat(next);
+
+  }
+
+  // Sorter stoppene etter rekkefølge i ruten.
+
+  stops.sort(function(a,b) {
+
+    return (
+      (a.stopPositionInPattern || 0) -
+      (b.stopPositionInPattern || 0)
+    );
+
+  });
+
+  // Fjern duplikate stopp.
+
+  var uniqueStops = [];
+  var seenStops = {};
+
+  stops.forEach(function(stop) {
+
+    var name = getStopName(stop);
+
+    var position = stop.stopPositionInPattern;
+
+    var key = position + "|" + name;
+
+    if (!seenStops[key]) {
+
+      seenStops[key] = true;
+
+      uniqueStops.push(stop);
+
+    }
+
+  });
+
+  var terminal = mode === "rail"
+    ? "Oslo S"
+    : "Oslo bussterminal";
+
+  var title = currentDir === "arrival"
+    ? "Fra " + origin
+    : "Til " + destination;
+
+  // Oslo skal alltid være sluttdestinasjon
+  // på en ankomst, og startsted på en avgang.
+
+  var subtitle = currentDir === "arrival"
+    ? "Til " + terminal
+    : "Fra " + terminal;
+
+  return {
+
+    id:
+      (sj.id || "") + "|" +
+      (call.date || "") + "|" +
+      mode,
+
+    journeyId:sj.id || "",
+
+    operator:operator.name,
+    line:operator.line || sj.publicCode || "",
+    lineName:operator.lineName,
+
+    mode:mode,
+
+    origin:origin,
+    destination:destination,
+
+    title:title,
+    subtitle:subtitle,
+
+    terminal:terminal,
+
+    platform:getPlatform(call),
+
+    time:currentTime,
+    aimedTime:aimedTime,
+
+    realtime:call.realtime,
+
+    stops:uniqueStops
+
+  };
+}
+
+
+// ==========================================
+// 8. HENT DATA
+// ==========================================
+
+function fetchStopCalls(stopId,mode) {
 
   var query = createQuery(stopId,mode);
 
   return fetch(API_URL,{
+
     method:"POST",
+
     headers:{
       "Content-Type":"application/json",
       "ET-Client-Name":CLIENT_NAME
     },
+
     body:JSON.stringify({
       query:query
     })
+
   })
 
   .then(function(response) {
@@ -573,16 +983,19 @@ function fetchStopCalls(stopId, mode) {
     }
 
     return response.json();
+
   })
 
   .then(function(json) {
 
     if (json.errors && json.errors.length) {
+
       throw new Error(
         json.errors.map(function(e) {
           return e.message;
         }).join("; ")
       );
+
     }
 
     var raw =
@@ -593,11 +1006,13 @@ function fetchStopCalls(stopId, mode) {
       : [];
 
     var stats = {
+
       mode:mode,
       raw:raw.length,
       operatorMatches:0,
       foreignMatches:0,
       results:0
+
     };
 
     var trips = [];
@@ -606,105 +1021,25 @@ function fetchStopCalls(stopId, mode) {
 
       if (call.cancellation) return;
 
-      var sj = call.serviceJourney || {};
-      var endpoints =
-        call.serviceJourneyEstimatedCalls || {};
+      var trip = buildTrip(call,mode);
 
-      var first =
-        endpoints.first &&
-        endpoints.first.quay &&
-        endpoints.first.quay.stopPlace
-        ? endpoints.first.quay.stopPlace
-        : {};
+      if (!trip) {
 
-      var last =
-        endpoints.last &&
-        endpoints.last.quay &&
-        endpoints.last.quay.stopPlace
-        ? endpoints.last.quay.stopPlace
-        : {};
+        var operator = getOperatorInfo(call);
 
-      var origin = first.name || "";
-      var destination = last.name || "";
+        if (
+          mode === "bus" ? operator.bus : operator.rail
+        ) {
+          stats.operatorMatches++;
+        }
 
-      var operator = getOperatorInfo(call);
-
-      var correctMode =
-        mode === "bus"
-          ? operator.bus
-          : operator.rail;
-
-      if (!correctMode) return;
+        return;
+      }
 
       stats.operatorMatches++;
-
-      var destinationDisplay =
-        call.destinationDisplay &&
-        call.destinationDisplay.frontText
-        ? call.destinationDisplay.frontText
-        : "";
-
-      // Undersøk hele ruten, inkludert første og siste stopp.
-      var routeText =
-        origin + " " +
-        destination + " " +
-        destinationDisplay + " " +
-        (sj.line ? sj.line.name : "") + " " +
-        (sj.line ? sj.line.publicCode : "");
-
-      if (!containsForeign(routeText)) return;
-
       stats.foreignMatches++;
 
-      var aimed =
-        currentDir === "arrival"
-          ? call.aimedArrivalTime
-          : call.aimedDepartureTime;
-
-      var expected =
-        currentDir === "arrival"
-          ? call.expectedArrivalTime
-          : call.expectedDepartureTime;
-
-      if (!aimed && !expected) return;
-
-      var aimedDate = new Date(aimed || expected);
-      var expectedDate = new Date(expected || aimed);
-
-      if (
-        isNaN(aimedDate.getTime()) ||
-        isNaN(expectedDate.getTime())
-      ) return;
-
-      var terminal = mode === "rail"
-        ? "Oslo S"
-        : "Oslo bussterminal";
-
-      var title = currentDir === "arrival"
-        ? "Fra " + (origin || destinationDisplay || "Ukjent")
-        : "Til " + (destination || destinationDisplay || "Ukjent");
-
-      trips.push({
-
-        mode:mode,
-        operator:operator.name,
-        line:operator.line,
-        origin:origin,
-        destination:destination,
-        title:title,
-        terminal:terminal,
-
-        platform:
-          call.quay && call.quay.publicCode
-          ? call.quay.publicCode
-          : "",
-
-        aimedDate:aimedDate,
-        expectedDate:expectedDate,
-
-        realtime:call.realtime
-
-      });
+      trips.push(trip);
 
     });
 
@@ -716,16 +1051,160 @@ function fetchStopCalls(stopId, mode) {
     };
 
   });
+
 }
 
 
 // ==========================================
-// VIS RUTER
+// 9. HTML-ELEMENTER
+// ==========================================
+
+function makeElement(tag,className,text) {
+
+  var element = document.createElement(tag);
+
+  if (className) element.className = className;
+
+  if (text !== undefined && text !== null) {
+    element.textContent = text;
+  }
+
+  return element;
+}
+
+
+// ==========================================
+// 10. VIS STOPPESTEDENE
+// ==========================================
+
+function renderStops(trip,container) {
+
+  var heading = makeElement(
+    "div",
+    "details-heading",
+    "STOPPESTEDER UNDERVEIS"
+  );
+
+  container.appendChild(heading);
+
+  var routeContainer = makeElement("div","route");
+
+  container.appendChild(routeContainer);
+
+  trip.stops.forEach(function(stop,index) {
+
+    var name = getStopName(stop);
+
+    var isFirst = index === 0;
+    var isLast = index === trip.stops.length - 1;
+
+    var row = makeElement(
+      "div",
+      "route-stop" +
+      (isFirst ? " origin" : "") +
+      (isLast ? " final" : "")
+    );
+
+    var timeColumn = makeElement("div","route-time");
+
+    var arrival = safeDate(stop.expectedArrivalTime);
+    var departure = safeDate(stop.expectedDepartureTime);
+
+    var aimedArrival = safeDate(stop.aimedArrivalTime);
+    var aimedDeparture = safeDate(stop.aimedDepartureTime);
+
+    if (currentDir === "arrival") {
+
+      if (arrival) {
+        timeColumn.textContent = formatTime(arrival);
+      } else if (aimedArrival) {
+        timeColumn.textContent = formatTime(aimedArrival);
+      } else {
+        timeColumn.textContent = "–";
+      }
+
+    } else {
+
+      if (departure) {
+        timeColumn.textContent = formatTime(departure);
+      } else if (aimedDeparture) {
+        timeColumn.textContent = formatTime(aimedDeparture);
+      } else {
+        timeColumn.textContent = "–";
+      }
+
+    }
+
+    var marker = makeElement("div","route-marker");
+
+    marker.appendChild(makeElement("div","dot"));
+
+    var info = makeElement("div","route-info");
+
+    info.appendChild(
+      makeElement("div","stop-name",name)
+    );
+
+    var meta = makeElement("div","stop-meta");
+
+    var platform = getPlatform(stop);
+
+    if (platform) {
+
+      meta.appendChild(
+        makeElement(
+          "span",
+          "stop-platform",
+          "Plattform/felt " + platform
+        )
+      );
+
+    }
+
+    if (arrival && departure) {
+
+      meta.appendChild(
+        makeElement(
+          "span",
+          "",
+          "Ankomst " + formatTime(arrival) +
+          " • Avgang " + formatTime(departure)
+        )
+      );
+
+    }
+
+    if (stop.quay && stop.quay.description) {
+
+      meta.appendChild(
+        makeElement(
+          "span",
+          "",
+          stop.quay.description
+        )
+      );
+
+    }
+
+    info.appendChild(meta);
+
+    row.append(timeColumn,marker,info);
+
+    routeContainer.appendChild(row);
+
+  });
+
+}
+
+
+// ==========================================
+// 11. VIS REISEKORT
 // ==========================================
 
 function renderTrips(trips) {
 
   var list = document.getElementById("list");
+
   list.textContent = "";
 
   if (!trips.length) {
@@ -735,82 +1214,115 @@ function renderTrips(trips) {
     );
 
     return;
+
   }
 
   trips.forEach(function(trip) {
 
     var delayed =
+      trip.aimedTime &&
       Math.abs(
-        trip.expectedDate.getTime() -
-        trip.aimedDate.getTime()
+        trip.time.getTime() -
+        trip.aimedTime.getTime()
       ) >= 60000;
 
-    var row = document.createElement("div");
-    row.className = "row";
+    var card = makeElement("details","trip");
 
-    var timeCol = document.createElement("div");
-    timeCol.className = "time-col";
+    var summary = makeElement(
+      "summary",
+      "trip-summary"
+    );
 
-    var time = document.createElement("div");
-    time.className = delayed
-      ? "time delayed-text"
-      : "time";
+    var timeCol = makeElement("div","time-col");
 
-    time.textContent = formatTime(trip.expectedDate);
-
-    timeCol.appendChild(time);
+    timeCol.appendChild(
+      makeElement(
+        "div",
+        "time" + (delayed ? " delayed" : ""),
+        formatTime(trip.time)
+      )
+    );
 
     if (delayed) {
 
-      var aimed = document.createElement("div");
-      aimed.className = "aimed";
-      aimed.textContent = formatTime(trip.aimedDate);
+      timeCol.appendChild(
+        makeElement(
+          "div",
+          "old-time",
+          formatTime(trip.aimedTime)
+        )
+      );
 
-      timeCol.appendChild(aimed);
     }
 
-    var info = document.createElement("div");
-    info.className = "info-col";
+    var info = makeElement("div","trip-info");
 
-    var destination = document.createElement("div");
-    destination.className = "dest";
-    destination.textContent = trip.title;
+    info.appendChild(
+      makeElement("div","trip-title",trip.title)
+    );
 
-    var meta = document.createElement("div");
-    meta.className = "meta";
+    info.appendChild(
+      makeElement("div","trip-destination",trip.subtitle)
+    );
 
-    var badge = document.createElement("span");
-    badge.className = "badge " + trip.mode;
-    badge.textContent =
-      trip.mode === "rail" ? "TOG" : "BUSS";
+    var meta = makeElement("div","meta");
 
-    var operator = document.createElement("span");
-    operator.textContent =
-      trip.operator +
-      (trip.line ? " (" + trip.line + ")" : "");
+    meta.appendChild(
+      makeElement(
+        "span",
+        "badge " + trip.mode,
+        trip.mode === "rail" ? "TOG" : "BUSS"
+      )
+    );
 
-    var terminal = document.createElement("span");
-    terminal.textContent =
-      "• " + trip.terminal +
-      (trip.platform
-        ? " • Felt " + trip.platform
-        : "");
+    meta.appendChild(
+      makeElement(
+        "span",
+        "",
+        trip.operator +
+        (trip.line ? " • " + trip.line : "")
+      )
+    );
 
-    meta.append(badge,operator,terminal);
+    if (trip.platform) {
 
-    info.append(destination,meta);
-    row.append(timeCol,info);
+      meta.appendChild(
+        makeElement(
+          "span",
+          "platform",
+          (trip.mode === "rail" ? "Spor " : "Plattform ") +
+          trip.platform
+        )
+      );
 
-    list.appendChild(row);
+    }
+
+    info.appendChild(meta);
+
+    var arrow = makeElement("div","chevron","⌄");
+
+    summary.append(timeCol,info,arrow);
+
+    card.appendChild(summary);
+
+    var details = makeElement("div","trip-details");
+
+    renderStops(trip,details);
+
+    card.appendChild(details);
+
+    list.appendChild(card);
+
   });
+
 }
 
 
 // ==========================================
-// FEILSØKING
+// 12. FEILSØKING
 // ==========================================
 
-function renderDebug(stats, errors) {
+function renderDebug(stats,errors) {
 
   var html = "";
 
@@ -818,13 +1330,21 @@ function renderDebug(stats, errors) {
 
     html +=
       "<strong>" +
-      (s.mode === "rail" ? "Oslo S – Tog" : "Bussterminalen – Buss") +
+      (s.mode === "rail"
+        ? "Oslo S – Tog"
+        : "Bussterminalen – Buss") +
       "</strong><br>";
 
     html += "Rådata fra Entur: " + s.raw + "<br>";
-    html += "Operatørtreff: " + s.operatorMatches + "<br>";
-    html += "Utenlandstreff: " + s.foreignMatches + "<br>";
-    html += "Viste ruter: " + s.results + "<br><br>";
+
+    html += "Operatørtreff: " +
+      s.operatorMatches + "<br>";
+
+    html += "Utenlandstreff: " +
+      s.foreignMatches + "<br>";
+
+    html += "Reiser: " +
+      s.results + "<br><br>";
 
   });
 
@@ -837,6 +1357,7 @@ function renderDebug(stats, errors) {
     });
 
     html += "</span>";
+
   }
 
   if (!stats.length && !errors.length) {
@@ -844,11 +1365,12 @@ function renderDebug(stats, errors) {
   }
 
   document.getElementById("debugContent").innerHTML = html;
+
 }
 
 
 // ==========================================
-// HOVEDFUNKSJON
+// 13. HOVEDFUNKSJON
 // ==========================================
 
 function loadData() {
@@ -869,26 +1391,44 @@ function loadData() {
     currentMode === "all" ||
     currentMode === "rail"
   ) {
+
     tasks.push({
+
       mode:"rail",
-      promise:fetchStopCalls(STOP_OSLO_S,"rail")
+
+      promise:fetchStopCalls(
+        STOP_OSLO_S,
+        "rail"
+      )
+
     });
+
   }
 
   if (
     currentMode === "all" ||
     currentMode === "bus"
   ) {
+
     tasks.push({
+
       mode:"bus",
-      promise:fetchStopCalls(STOP_BUSSTERMINAL,"bus")
+
+      promise:fetchStopCalls(
+        STOP_BUSSTERMINAL,
+        "bus"
+      )
+
     });
+
   }
 
   Promise.allSettled(
+
     tasks.map(function(task) {
       return task.promise;
     })
+
   )
 
   .then(function(results) {
@@ -904,6 +1444,7 @@ function loadData() {
       if (result.status === "fulfilled") {
 
         trips = trips.concat(result.value.trips);
+
         stats.push(result.value.stats);
 
       } else {
@@ -917,39 +1458,42 @@ function loadData() {
 
     });
 
-    trips.sort(function(a,b) {
-      return a.expectedDate - b.expectedDate;
-    });
+    // Fjern duplikater basert på faktisk
+    // serviceJourney-ID og dato.
 
-    // Fjern eventuelle duplikater.
     var unique = [];
     var seen = {};
 
-    trips.forEach(function(t) {
+    trips.forEach(function(trip) {
 
-      var key =
-        t.mode + "|" +
-        t.operator + "|" +
-        t.line + "|" +
-        t.expectedDate.getTime() + "|" +
-        t.title;
+      var key = trip.id;
 
       if (!seen[key]) {
+
         seen[key] = true;
-        unique.push(t);
+
+        unique.push(trip);
+
       }
 
     });
 
     trips = unique;
 
-    var label =
-      currentDir === "arrival"
-        ? "ankomster"
-        : "avganger";
+    trips.sort(function(a,b) {
+
+      return a.time - b.time;
+
+    });
+
+    var label = currentDir === "arrival"
+      ? "ankomster"
+      : "avganger";
 
     var totalRaw = stats.reduce(function(sum,s) {
+
       return sum + s.raw;
+
     },0);
 
     status.textContent =
@@ -958,15 +1502,23 @@ function loadData() {
       " (" + totalRaw + " rådata)";
 
     renderTrips(trips);
+
     renderDebug(stats,errors);
 
     if (errors.length && stats.length === 0) {
+
       status.textContent = "Kunne ikke hente data";
-      showMessage("Entur kunne ikke levere data. Se feilsøkingsinformasjonen nedenfor.");
+
+      showMessage(
+        "Entur kunne ikke levere data. Se teknisk informasjon."
+      );
+
     }
 
     if (errors.length && stats.length > 0) {
+
       status.textContent += " • Noen data mangler";
+
     }
 
   })
@@ -977,7 +1529,7 @@ function loadData() {
 
     status.textContent = "Feil ved henting";
 
-    showMessage("Feil: " + error.message);
+    showMessage(error.message);
 
   });
 
@@ -985,7 +1537,7 @@ function loadData() {
 
 
 // ==========================================
-// KNAPPER
+// 14. KNAPPER
 // ==========================================
 
 document.getElementById("refreshBtn")
@@ -1057,7 +1609,7 @@ document.querySelectorAll("#modeGroup button")
 
 
 // ==========================================
-// START
+// 15. START
 // ==========================================
 
 loadData();
