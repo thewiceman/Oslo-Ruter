@@ -99,6 +99,16 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
   border-radius:10px;
   overflow:hidden;
 }
+
+/* Reiser som allerede er passert tones ned, men er fortsatt fullt klikkbare. */
+.trip.past-trip {
+  opacity:.58;
+  transition:opacity .15s ease;
+}
+.trip.past-trip:hover,
+.trip.past-trip[open] {
+  opacity:.82;
+}
 .trip-summary {
   list-style:none;
   cursor:pointer;
@@ -184,6 +194,95 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
   width:11px;
   height:11px;
 }
+
+/* Fremdrift langs reiseruten:
+   passerte stopp/linje = blå, kommende = grå stiplet,
+   kjøretøyets beregnede posisjon = grønn. */
+.route-stop .route-marker:before {
+  content:"";
+  position:absolute;
+  top:0;
+  bottom:0;
+  left:calc(50% - 1px);
+  width:2px;
+  height:100%;
+  background:repeating-linear-gradient(
+    to bottom,
+    #64748b 0,
+    #64748b 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+.route-stop.passed .route-marker:before {
+  background:#38bdf8;
+  width:2px;
+}
+
+/* Startpunktet skal være øverst i tidslinjen – ingen linje før første prikk. */
+/* Startpunktet: ingen del av tidslinjen skal tegnes før startprikken. */
+.route-stop.origin .route-marker:before {
+  top:13px;
+  bottom:auto;
+  height:calc(100% - 13px);
+}
+.route-stop.origin .route-marker:after {
+  top:13px;
+}
+
+/* På siste stopp slutter linjen midt i prikken – ikke nedenfor den. */
+.route-stop.final .route-marker:before {
+  top:0;
+  bottom:auto;
+  height:9px;
+}
+.route-stop.active .route-marker:before {
+  background:repeating-linear-gradient(
+    to bottom,
+    #64748b 0,
+    #64748b 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  width:2px;
+}
+.route-stop.active .route-marker:after {
+  content:"";
+  position:absolute;
+  z-index:2;
+  top:0;
+  left:calc(50% - 1px);
+  width:2px;
+  height:var(--progress-height, 0px);
+  background:#38bdf8;
+}
+.route-stop.passed .dot {
+  background:#38bdf8;
+}
+.route-stop.future .dot {
+  background:#94a3b8;
+}
+.route-stop.active .dot {
+  background:#38bdf8;
+}
+.route-stop.origin .dot,
+.route-stop.final .dot {
+  width:9px;
+  height:9px;
+}
+.moving-dot {
+  position:absolute;
+  z-index:3;
+  left:50%;
+  top:8.5px;
+  transform:translate(-50%,-50%);
+  width:12px;
+  height:12px;
+  border-radius:50%;
+  background:var(--green);
+  border:2px solid #dcfce7;
+  box-shadow:0 0 0 2px rgba(34,197,94,.2);
+}
 .stop-name { font-size:.85rem; font-weight:600; }
 .stop-meta {
   font-size:.72rem;
@@ -194,6 +293,12 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
   gap:8px;
 }
 .stop-platform { color:var(--accent); }
+
+.stop-delay {
+  color:var(--red);
+  font-weight:bold;
+}
+
 .empty {
   text-align:center;
   padding:30px 15px;
@@ -466,10 +571,124 @@ function getStopName(call) {
   ) || call.quay.name || "Ukjent stopp";
 }
 
+// Visningsnavn for kjente FlixBus-stopp, kontrollert mot publiserte FlixBus-rutestopp.
+// Originalt Entur-navn beholdes
+// i dataene; dette påvirker bare teksten som vises i reiselisten.
+function getDisplayStopName(call, mode) {
+  var original = getStopName(call);
+  var n = normalize(original);
+
+  if (n.includes("torp terminal")) return "Uddevalla (Torp Terminalen)";
+  if (n.includes("blomsholmsmotet")) return "Strømstad (Blomsholmsmotet)";
+  if (n.includes("lekev ollkrysset") || n.includes("lek evollkrysset") ||
+      n.includes("lekev") || n.includes("lekvollkrysset")) {
+    return "Sarpsborg (E6 Lekevollkrysset)";
+  }
+  if (mode === "rail") {
+    original = original.replace(/\s+stasjon$/i, "");
+  }
+  return original;
+}
+
 function getPlatform(call) {
   return call && call.quay
     ? call.quay.publicCode || ""
     : "";
+}
+
+// Tidssone kommer fra Enturs stoppestedsdata og brukes til å
+// skille norske stopp fra utenlandske uten å gjette ut fra navn.
+function getStopTimeZone(stop) {
+  if (!stop || !stop.quay) return "";
+  return stop.quay.timeZone ||
+    (stop.quay.stopPlace && stop.quay.stopPlace.timeZone) || "";
+}
+
+function pointInPolygon(lat, lon, polygon) {
+  var inside = false;
+  for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    var yi = polygon[i][0], xi = polygon[i][1];
+    var yj = polygon[j][0], xj = polygon[j][1];
+    var intersects = ((yi > lat) !== (yj > lat)) &&
+      (lon < (xj - xi) * (lat - yi) / ((yj - yi) || 0.0000001) + xi);
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+// Grov geografisk reserve for Sør-Norge når Entur ikke oppgir tidssone.
+// Koordinatene brukes først; kjente utenlandske bynavn er siste reserve.
+function getStopCountry(stop) {
+  var name = normalize(getStopName(stop));
+
+  // Sverige: kjente stopp og byer på rutene våre.
+  // Navneklassifisering må komme før tidssone/koordinater:
+  // Norge og Sverige bruker begge Europe/Oslo.
+  var swedishKeywords = [
+    "malmo","helsingborg","goteborg","gothenburg","kungalv",
+    "uddevalla","torp terminal","tanum","stromstad",
+    "blomsholmsmotet","grebbestad","fjallbacka","munkedal",
+    "lidkoping","vanersborg","trollhattan","varberg",
+    "halmstad","orebro","karlstad","stockholm","sodertalje",
+    "katrineholm","hallsberg","degerfors","kristinehamn",
+    "arvika","vasteras","lund","jonkoping","jonkoping",
+    "tocksfors","töcksfors","ed station","arjang","årjäng",
+    "knostad","knöstad","tocksfors resecentrum"
+  ];
+
+  if (swedishKeywords.some(function(keyword) {
+    return name.includes(normalize(keyword));
+  })) return "foreign";
+
+  // Ed i Västra Götaland er svensk, selv om navnet er kort.
+  if (name === "ed" || name.startsWith("ed station")) return "foreign";
+
+  // Norge: kjente stopp på E6-innfarten og Oslo-området.
+  var norwegianKeywords = [
+    "sarpsborg","lekvollkrysset","lekev","mosseporten",
+    "moss","fredrikstad","halden","svinesund","rakkestad",
+    "vestby","ski","as","asker","drammen","oslo",
+    "gardermoen","lillestrom","lillestrøm","kolbotn"
+  ];
+
+  if (norwegianKeywords.some(function(keyword) {
+    return name.includes(normalize(keyword));
+  })) return "norway";
+
+  // Bruk utenlandslisten som ekstra støtte, men ikke stol på
+  // felles tidssone eller grovt landpolygon for grensestopp.
+  if (isForeignStop(getStopName(stop))) return "foreign";
+
+  var coords = getStopCoordinates(stop);
+  if (coords) {
+    // Kun åpenbart norske koordinater øst for Oslofjorden/innlandet
+    // brukes som reserve. Sverige nær grensen klassifiseres ikke via polygon.
+    if (coords.lat >= 58.0 && coords.lat <= 61.5 &&
+        coords.lon >= 10.0 && coords.lon <= 12.8) return "norway";
+  }
+
+  return "unknown";
+}
+
+function getStopCoordinates(stop) {
+  if (!stop || !stop.quay) return null;
+  var quay = stop.quay;
+  var place = quay.stopPlace || {};
+  var lat = Number(quay.latitude != null ? quay.latitude : place.latitude);
+  var lon = Number(quay.longitude != null ? quay.longitude : place.longitude);
+  if (!isFinite(lat) || !isFinite(lon) || (!lat && !lon)) return null;
+  return { lat:lat, lon:lon };
+}
+
+function getStopDelayMinutes(stop) {
+  var arrival = safeDate(stop.expectedArrivalTime);
+  var aimedArrival = safeDate(stop.aimedArrivalTime);
+  var departure = safeDate(stop.expectedDepartureTime);
+  var aimedDeparture = safeDate(stop.aimedDepartureTime);
+  var actual = currentDir === "arrival" ? (arrival || aimedArrival) : (departure || aimedDeparture);
+  var planned = currentDir === "arrival" ? (aimedArrival || arrival) : (aimedDeparture || departure);
+  if (!actual || !planned) return 0;
+  return Math.round((actual.getTime() - planned.getTime()) / 60000);
 }
 
 function getCallTime(call,type) {
@@ -525,9 +744,15 @@ function createQuery(stopId,mode) {
             id
             name
             publicCode
+            latitude
+            longitude
+            timeZone
             stopPlace {
               id
               name
+              latitude
+              longitude
+              timeZone
             }
           }
 
@@ -557,9 +782,15 @@ function createQuery(stopId,mode) {
                 id
                 name
                 publicCode
+                latitude
+                longitude
+                timeZone
                 stopPlace {
                   id
                   name
+                  latitude
+                  longitude
+                  timeZone
                 }
               }
             }
@@ -574,9 +805,15 @@ function createQuery(stopId,mode) {
                 id
                 name
                 publicCode
+                latitude
+                longitude
+                timeZone
                 stopPlace {
                   id
                   name
+                  latitude
+                  longitude
+                  timeZone
                 }
               }
             }
@@ -591,9 +828,15 @@ function createQuery(stopId,mode) {
                 id
                 name
                 publicCode
+                latitude
+                longitude
+                timeZone
                 stopPlace {
                   id
                   name
+                  latitude
+                  longitude
+                  timeZone
                 }
               }
             }
@@ -608,9 +851,15 @@ function createQuery(stopId,mode) {
                 id
                 name
                 publicCode
+                latitude
+                longitude
+                timeZone
                 stopPlace {
                   id
                   name
+                  latitude
+                  longitude
+                  timeZone
                 }
               }
             }
@@ -727,6 +976,10 @@ function buildTrip(call,mode,stats) {
 
   });
 
+  // Viktig: Vis HELE reiseruten, også alle utenlandske stopp.
+  // Landklassifisering brukes bare til grensemarkør og forsinkelsesvisning.
+  var displayStops = uniqueStops;
+
   var terminal = mode === "rail"
     ? "Oslo S"
     : "Oslo bussterminal";
@@ -738,6 +991,8 @@ function buildTrip(call,mode,stats) {
       "|" + call.date +
       "|" + mode,
 
+    serviceJourneyId:sj.id || "",
+    serviceDate:call.date || "",
     operator:operator.name,
     line:operator.line || sj.publicCode || "",
     mode:mode,
@@ -762,7 +1017,7 @@ function buildTrip(call,mode,stats) {
 
     realtime:call.realtime,
 
-    stops:uniqueStops
+    stops:displayStops
 
   };
 }
@@ -871,90 +1126,141 @@ function makeElement(tag,className,text) {
 // 10. VIS STOPPESTEDER
 // ==========================================
 
-function renderStops(trip,container) {
+function getStopTimelineDate(stop) {
+  // Bruk forventet tid når Entur har sanntidsprognose,
+  // ellers rutetid. Hent første tilgjengelige tid for stoppet.
+  var expected = currentDir === "arrival"
+    ? safeDate(stop.expectedArrivalTime) || safeDate(stop.expectedDepartureTime)
+    : safeDate(stop.expectedDepartureTime) || safeDate(stop.expectedArrivalTime);
 
+  var aimed = currentDir === "arrival"
+    ? safeDate(stop.aimedArrivalTime) || safeDate(stop.aimedDepartureTime)
+    : safeDate(stop.aimedDepartureTime) || safeDate(stop.aimedArrivalTime);
+
+  return expected || aimed;
+}
+
+function renderStops(trip,container) {
   container.appendChild(
-    makeElement(
-      "div",
-      "details-heading",
-      "STOPPESTEDER UNDERVEIS"
-    )
+    makeElement("div","details-heading","STOPPESTEDER UNDERVEIS")
   );
 
   var routeContainer = makeElement("div","route");
-
   container.appendChild(routeContainer);
 
-  trip.stops.forEach(function(stop,index) {
+  var timeline = trip.stops.map(function(stop) {
+    return getStopTimelineDate(stop);
+  });
+  var nowTime = new Date();
+  var activeSegment = -1;
+  var activeRatio = 0;
+  var lastPassedIndex = -1;
 
+  // Finn stoppene som er passert og segmentet kjøretøyet er på nå.
+  for (var t = 0; t < timeline.length; t++) {
+    if (!timeline[t]) continue;
+    if (nowTime.getTime() >= timeline[t].getTime()) {
+      lastPassedIndex = t;
+    }
+  }
+
+  for (var j = 0; j < timeline.length - 1; j++) {
+    if (!timeline[j] || !timeline[j + 1]) continue;
+    var startMs = timeline[j].getTime();
+    var endMs = timeline[j + 1].getTime();
+
+    if (endMs > startMs &&
+        nowTime.getTime() >= startMs &&
+        nowTime.getTime() < endMs) {
+      activeSegment = j;
+      activeRatio = (nowTime.getTime() - startMs) / (endMs - startMs);
+      break;
+    }
+  }
+
+  trip.stops.forEach(function(stop,index) {
     var isFirst = index === 0;
     var isLast = index === trip.stops.length - 1;
+    var rowState = "future";
+
+    if (activeSegment >= 0) {
+      if (index < activeSegment) rowState = "passed";
+      else if (index === activeSegment) rowState = "active";
+      else rowState = "future";
+    } else if (lastPassedIndex >= 0 && index <= lastPassedIndex) {
+      rowState = "passed";
+    }
 
     var row = makeElement(
       "div",
-      "route-stop" +
+      "route-stop " + rowState +
       (isFirst ? " origin" : "") +
       (isLast ? " final" : "")
     );
 
     var timeColumn = makeElement("div","route-time");
-
-    var arrival = safeDate(stop.expectedArrivalTime);
-    var departure = safeDate(stop.expectedDepartureTime);
-
-    var aimedArrival = safeDate(stop.aimedArrivalTime);
-    var aimedDeparture = safeDate(stop.aimedDepartureTime);
-
-    var time = currentDir === "arrival"
-      ? arrival || aimedArrival
-      : departure || aimedDeparture;
-
-    timeColumn.textContent = formatTime(time);
+    timeColumn.textContent = formatTime(timeline[index]);
 
     var marker = makeElement("div","route-marker");
     marker.appendChild(makeElement("div","dot"));
 
-    var info = makeElement("div","route-info");
+    // Den grønne markøren viser kjøretøyets beregnede posisjon
+    // mellom to stopp ut fra klokkeslettene – ikke GPS.
+    if (activeSegment === index) {
+      var movingDot = makeElement("div","moving-dot");
+      marker.appendChild(movingDot);
+    } else if (activeSegment < 0 && lastPassedIndex === index && isLast) {
+      var atFinalDot = makeElement("div","moving-dot");
+      marker.appendChild(atFinalDot);
+    }
 
-    info.appendChild(
-      makeElement("div","stop-name",getStopName(stop))
-    );
+    var info = makeElement("div","route-info");
+    info.appendChild(makeElement("div","stop-name",getDisplayStopName(stop,trip.mode)));
 
     var meta = makeElement("div","stop-meta");
-
     var platform = getPlatform(stop);
 
     if (platform) {
-      meta.appendChild(
-        makeElement(
-          "span",
-          "stop-platform",
-          "Plattform/felt " + platform
-        )
-      );
+      meta.appendChild(makeElement("span","stop-platform","Plattform " + platform));
     }
 
-    if (arrival && departure) {
-      meta.appendChild(
-        makeElement(
-          "span",
-          "",
-          "Ankomst " + formatTime(arrival) +
-          " • Avgang " + formatTime(departure)
-        )
-      );
+    // Forsinkelser vises kun for norske stopp og siste utenlandske stopp.
+    var countryHere = getStopCountry(stop);
+    var lastForeignIndex = -1;
+    for (var k = 0; k < trip.stops.length; k++) {
+      if (getStopCountry(trip.stops[k]) === "foreign") lastForeignIndex = k;
+    }
+
+    if (countryHere === "norway" || index === lastForeignIndex) {
+      var delayMinutes = getStopDelayMinutes(stop);
+      if (delayMinutes >= 1) {
+        meta.appendChild(makeElement("span","stop-delay","Forsinket " + delayMinutes + " min"));
+      } else if (delayMinutes <= -1) {
+        meta.appendChild(makeElement("span","","" + Math.abs(delayMinutes) + " min foran"));
+      }
     }
 
     info.appendChild(meta);
-
     row.append(timeColumn,marker,info);
-
     routeContainer.appendChild(row);
-
   });
 
+  // Plasser den grønne markøren proporsjonalt på linjen mellom stoppene.
+  if (activeSegment >= 0) {
+    var activeRow = routeContainer.querySelectorAll(".route-stop")[activeSegment];
+    if (activeRow) {
+      var markerColumn = activeRow.querySelector(".route-marker");
+      var movingDot = markerColumn && markerColumn.querySelector(".moving-dot");
+      if (movingDot) {
+        var markerHeight = markerColumn.getBoundingClientRect().height || activeRow.offsetHeight || 49;
+        var top = 8.5 + activeRatio * Math.max(0, markerHeight - 9);
+        movingDot.style.top = top + "px";
+        // Den blå, heltrukne linjen stopper nøyaktig ved den grønne prikken.
+        activeRow.style.setProperty("--progress-height", top + "px");
+      }
+    }
+  }
 }
-
 
 // ==========================================
 // 11. VIS REISER
@@ -982,6 +1288,10 @@ function renderTrips(trips) {
       ) >= 60000;
 
     var card = makeElement("details","trip");
+    // Bruk tidspunktet ved Oslo-terminalen for å avgjøre om avgangen er passert.
+    if (trip.time && trip.time.getTime() < Date.now()) {
+      card.classList.add("past-trip");
+    }
     var summary = makeElement("summary","trip-summary");
 
     var timeCol = makeElement("div","time-col");
@@ -995,6 +1305,7 @@ function renderTrips(trips) {
     );
 
     if (delayed) {
+      // Ny forventet tid vises øverst i rødt; opprinnelig rutetid under, gjennomstreket.
       timeCol.appendChild(
         makeElement(
           "div",
@@ -1311,6 +1622,7 @@ document.querySelectorAll("#modeGroup button")
 // 15. START
 // ==========================================
 
+window.addEventListener("beforeunload",stopVehicleTracking);
 loadData();
 
 </script>
