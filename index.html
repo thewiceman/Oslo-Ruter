@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Utenlandstrafikk Oslo</title>
+<title>Utenlandstrafikk Oslo – v20</title>
 
 <style>
 :root {
@@ -298,6 +298,13 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
   color:var(--red);
   font-weight:bold;
 }
+.stop-early {
+  color:var(--green);
+  font-weight:bold;
+}
+.early {
+  color:var(--green);
+}
 
 .empty {
   text-align:center;
@@ -397,6 +404,8 @@ currentStart.setHours(
 var currentDir = "arrival";
 var currentMode = "all";
 var requestNumber = 0;
+var lastSuccessfulLoadAt = null;
+var AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 
 // ==========================================
@@ -1237,7 +1246,8 @@ function renderStops(trip,container) {
       if (delayMinutes >= 1) {
         meta.appendChild(makeElement("span","stop-delay","Forsinket " + delayMinutes + " min"));
       } else if (delayMinutes <= -1) {
-        meta.appendChild(makeElement("span","","" + Math.abs(delayMinutes) + " min foran"));
+        // Tidligere passering vises grønt – også når stoppet allerede er passert.
+        meta.appendChild(makeElement("span","stop-early",Math.abs(delayMinutes) + " min foran"));
       }
     }
 
@@ -1281,12 +1291,12 @@ function renderTrips(trips) {
 
   trips.forEach(function(trip) {
 
-    var delayed =
-      trip.aimedTime &&
-      Math.abs(
-        trip.time.getTime() -
-        trip.aimedTime.getTime()
-      ) >= 60000;
+    var timeDifferenceMs = trip.aimedTime && trip.time
+      ? trip.time.getTime() - trip.aimedTime.getTime()
+      : 0;
+    var delayed = timeDifferenceMs >= 60000;
+    var early = timeDifferenceMs <= -60000;
+    var timeHasDeviation = delayed || early;
 
     var card = makeElement("details","trip");
     // Bruk tidspunktet ved Oslo-terminalen for å avgjøre om avgangen er passert.
@@ -1300,13 +1310,14 @@ function renderTrips(trips) {
     timeCol.appendChild(
       makeElement(
         "div",
-        "time" + (delayed ? " delayed" : ""),
+        "time" + (delayed ? " delayed" : (early ? " early" : "")),
         formatTime(trip.time)
       )
     );
 
-    if (delayed) {
-      // Ny forventet tid vises øverst i rødt; opprinnelig rutetid under, gjennomstreket.
+    if (timeHasDeviation) {
+      // Forventet tid er rød ved forsinkelse og grønn når turen er foran.
+      // Opprinnelig rutetid beholdes gjennomstreket under i begge tilfeller.
       timeCol.appendChild(
         makeElement(
           "div",
@@ -1432,6 +1443,76 @@ function renderDebug(stats,errors) {
 
 
 // ==========================================
+// 12B. IDENTIFISERING OG SAMMENSLÅING AV DUPLIKATE REISER
+// ==========================================
+
+// Entur kan returnere samme avgang med ulike interne serviceJourney-ID-er.
+// Bruk stabile reisedata og planlagt tid for å finne identiske avganger.
+function getTripDuplicateKey(trip) {
+  var planned = trip.aimedTime || trip.time;
+  var plannedKey = planned ? String(planned.getTime()) : "no-time";
+  return [
+    trip.mode || "",
+    normalize(trip.operator || ""),
+    normalize(trip.line || ""),
+    normalize(trip.origin || ""),
+    normalize(trip.destination || ""),
+    normalize(trip.terminal || ""),
+    trip.serviceDate || "",
+    plannedKey
+  ].join("|");
+}
+
+function tripDataScore(trip) {
+  var score = trip.realtime === true ? 1000 : 0;
+  if (trip.time && trip.aimedTime &&
+      trip.time.getTime() !== trip.aimedTime.getTime()) score += 100;
+  score += (trip.stops || []).length;
+  if (trip.platform) score += 2;
+  return score;
+}
+
+function mergeDuplicateTrip(existing, candidate) {
+  var winner = tripDataScore(candidate) > tripDataScore(existing)
+    ? candidate : existing;
+  var other = winner === existing ? candidate : existing;
+  var mergedStops = [];
+  var stopIndex = {};
+
+  (winner.stops || []).forEach(function(stop) {
+    var quayId = stop.quay && stop.quay.id
+      ? stop.quay.id : normalize(getStopName(stop));
+    var key = String(stop.stopPositionInPattern || "") + "|" + quayId;
+    stopIndex[key] = mergedStops.length;
+    mergedStops.push(Object.assign({}, stop));
+  });
+
+  (other.stops || []).forEach(function(stop) {
+    var quayId = stop.quay && stop.quay.id
+      ? stop.quay.id : normalize(getStopName(stop));
+    var key = String(stop.stopPositionInPattern || "") + "|" + quayId;
+    if (stopIndex[key] === undefined) {
+      stopIndex[key] = mergedStops.length;
+      mergedStops.push(Object.assign({}, stop));
+    } else {
+      var target = mergedStops[stopIndex[key]];
+      [
+        "aimedArrivalTime", "expectedArrivalTime",
+        "aimedDepartureTime", "expectedDepartureTime"
+      ].forEach(function(field) {
+        if (!target[field] && stop[field]) target[field] = stop[field];
+      });
+    }
+  });
+
+  mergedStops.sort(function(a,b) {
+    return (a.stopPositionInPattern || 0) - (b.stopPositionInPattern || 0);
+  });
+  winner.stops = mergedStops;
+  return winner;
+}
+
+// ==========================================
 // 13. HOVEDFUNKSJON
 // ==========================================
 
@@ -1491,20 +1572,23 @@ function loadData() {
 
     });
 
-    // Fjern duplikater.
-    var unique = [];
-    var seen = {};
+    // Slå sammen samme tog/buss selv om Entur har ulike interne ID-er.
+    var uniqueByTrip = {};
+    var duplicateCount = 0;
 
     trips.forEach(function(trip) {
-
-      if (!seen[trip.id]) {
-        seen[trip.id] = true;
-        unique.push(trip);
+      var key = getTripDuplicateKey(trip);
+      if (!uniqueByTrip[key]) {
+        uniqueByTrip[key] = trip;
+      } else {
+        duplicateCount++;
+        uniqueByTrip[key] = mergeDuplicateTrip(uniqueByTrip[key], trip);
       }
-
     });
 
-    trips = unique;
+    trips = Object.keys(uniqueByTrip).map(function(key) {
+      return uniqueByTrip[key];
+    });
 
     trips.sort(function(a,b) {
       return a.time - b.time;
@@ -1521,7 +1605,16 @@ function loadData() {
     status.textContent =
       "Viser " + trips.length +
       " utenlandske " + label +
-      " (" + totalRaw + " rådata)";
+      " (" + totalRaw + " rådata)" +
+      (duplicateCount ? " • " + duplicateCount + " duplikater slått sammen" : "");
+
+    if (stats.length > 0) {
+      lastSuccessfulLoadAt = new Date();
+      status.textContent += " • Oppdatert " +
+        lastSuccessfulLoadAt.toLocaleTimeString("no-NO", {
+          hour:"2-digit", minute:"2-digit", second:"2-digit"
+        });
+    }
 
     renderTrips(trips);
     renderDebug(stats,errors);
@@ -1620,10 +1713,29 @@ document.querySelectorAll("#modeGroup button")
 
 
 // ==========================================
-// 15. START
+// 15. START OG AUTOMATISK OPPDATERING
 // ==========================================
 
-window.addEventListener("beforeunload",stopVehicleTracking);
+// Oppdater hvert femte minutt mens fanen er synlig.
+// Når brukeren kommer tilbake til fanen og dataene er eldre enn fem minutter,
+// hent på nytt med en gang.
+window.setInterval(function() {
+  if (document.visibilityState === "visible") {
+    loadData();
+  }
+}, AUTO_REFRESH_MS);
+
+document.addEventListener("visibilitychange", function() {
+  if (document.visibilityState === "visible") {
+    var stale = !lastSuccessfulLoadAt ||
+      (Date.now() - lastSuccessfulLoadAt.getTime()) >= AUTO_REFRESH_MS;
+    if (stale) loadData();
+  }
+});
+
+// Automatisk førstegangsinnlasting. Ikke kall stopVehicleTracking her:
+ // denne funksjonen finnes ikke i denne versjonen, og ville stoppet skriptet
+ // med ReferenceError før loadData() ble kjørt.
 loadData();
 
 </script>
