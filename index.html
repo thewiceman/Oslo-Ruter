@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Utenlandstrafikk Oslo – v21</title>
+<title>Utenlandstrafikk Oslo – v22</title>
 
 <style>
 :root {
@@ -92,6 +92,17 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
   color:var(--muted);
   margin-bottom:10px;
 }
+.summary-counts {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:14px;
+  font-size:.9rem;
+  font-weight:bold;
+}
+.count-bus { color:var(--green); }
+.count-rail { color:var(--orange); }
+
 .list { display:flex; flex-direction:column; gap:9px; }
 .trip {
   background:var(--card);
@@ -366,7 +377,10 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
 <div class="period" id="periodText"></div>
 
 <div class="status-bar">
-  <span id="statusText">Henter ruter...</span>
+  <div id="statusText" class="summary-counts" aria-live="polite">
+    <span class="count-bus">BUSS –</span>
+    <span class="count-rail">TOG –</span>
+  </div>
   <button class="refresh-btn" id="refreshBtn">Oppdater</button>
 </div>
 
@@ -405,6 +419,7 @@ var currentDir = "arrival";
 var currentMode = "all";
 var requestNumber = 0;
 var lastSuccessfulLoadAt = null;
+var lastLoadSummary = { buses:0, trains:0, duplicates:0 };
 var AUTO_REFRESH_MS = 5 * 60 * 1000;
 
 
@@ -1401,6 +1416,18 @@ function renderDebug(stats,errors) {
 
   var html = "";
 
+  html += "<strong>Oppsummering for valgt tidsrom:</strong><br>";
+  html += "Busser: " + lastLoadSummary.buses + "<br>";
+  html += "Tog: " + lastLoadSummary.trains + "<br>";
+  html += "Rådata og filtrering vises nedenfor.<br>";
+  html += "Duplikater slått sammen: " + lastLoadSummary.duplicates + "<br>";
+  html += "Sist oppdatert: " +
+    (lastSuccessfulLoadAt
+      ? lastSuccessfulLoadAt.toLocaleTimeString("no-NO", {
+          hour:"2-digit", minute:"2-digit", second:"2-digit"
+        })
+      : "–") + "<br><br>";
+
   stats.forEach(function(s) {
 
     html += "<strong>" +
@@ -1606,19 +1633,27 @@ function loadData() {
       return sum + s.raw;
     },0);
 
-    status.textContent =
-      "Viser " + trips.length +
-      " utenlandske " + label +
-      " (" + totalRaw + " rådata)" +
-      (duplicateCount ? " • " + duplicateCount + " duplikater slått sammen" : "");
+    var busCount = trips.filter(function(trip) {
+      return trip.mode === "bus";
+    }).length;
+    var trainCount = trips.filter(function(trip) {
+      return trip.mode === "rail";
+    }).length;
+
+    lastLoadSummary = {
+      buses:busCount,
+      trains:trainCount,
+      duplicates:duplicateCount
+    };
 
     if (stats.length > 0) {
       lastSuccessfulLoadAt = new Date();
-      status.textContent += " • Oppdatert " +
-        lastSuccessfulLoadAt.toLocaleTimeString("no-NO", {
-          hour:"2-digit", minute:"2-digit", second:"2-digit"
-        });
     }
+
+    // Øverst vises bare antall busser og tog i valgt tidsrom.
+    status.innerHTML =
+      '<span class="count-bus">BUSS ' + busCount + '</span>' +
+      '<span class="count-rail">TOG ' + trainCount + '</span>';
 
     renderTrips(trips);
     renderDebug(stats,errors);
