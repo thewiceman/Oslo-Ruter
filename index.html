@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Utenlandstrafikk Oslo – v22</title>
+<title>Utenlandstrafikk Oslo – V28</title>
 
 <style>
 :root {
@@ -180,6 +180,20 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
   color:var(--muted);
   padding-top:2px;
   text-align:right;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  gap:1px;
+  line-height:1.25;
+}
+.route-time-current { font-weight:600; }
+.route-time-current.delay { color:var(--red); }
+.route-time-current.early { color:var(--green); }
+.route-time-aimed {
+  color:var(--muted);
+  font-size:.68rem;
+  text-decoration:line-through;
+  opacity:.85;
 }
 .route-marker { position:relative; display:flex; justify-content:center; }
 .route-marker:before {
@@ -233,12 +247,12 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
 /* Startpunktet skal være øverst i tidslinjen – ingen linje før første prikk. */
 /* Startpunktet: ingen del av tidslinjen skal tegnes før startprikken. */
 .route-stop.origin .route-marker:before {
-  top:13px;
+  top:8.5px;
   bottom:auto;
-  height:calc(100% - 13px);
+  height:calc(100% - 8.5px);
 }
 .route-stop.origin .route-marker:after {
-  top:13px;
+  top:8.5px;
 }
 
 /* På siste stopp slutter linjen midt i prikken – ikke nedenfor den. */
@@ -388,7 +402,7 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
 
 <details class="debug">
   <summary>Teknisk informasjon / feilsøking</summary>
-  <div id="debugContent">Venter på data fra Entur...</div>
+  <div id="debugContent">Venter på data fra Bane NOR og Entur...</div>
 </details>
 
 <script>
@@ -399,6 +413,11 @@ h1 { font-size:1.3rem; margin-bottom:4px; }
 
 var API_URL = "https://api.entur.io/journey-planner/v3/graphql";
 var CLIENT_NAME = "personlig-utenlandsoversikt-oslo";
+
+// Separat Cloudflare Worker-proxy for Bane NOR SIRI.
+// Dette er testfilen; hovedsiden og GitHub-versjonen endres ikke.
+var BANENOR_PROXY = "https://utenlandstrafikk-banenor.thewiceman.workers.dev";
+var BANENOR_ARCHIVE = BANENOR_PROXY + "/archive/et";
 
 var STOP_OSLO_S = "NSR:StopPlace:59872";
 var STOP_BUSSTERMINAL = "NSR:StopPlace:58293";
@@ -1228,7 +1247,35 @@ function renderStops(trip,container) {
     );
 
     var timeColumn = makeElement("div","route-time");
-    timeColumn.textContent = formatTime(timeline[index]);
+
+    // Vis faktisk/forventet sanntid tydelig, og vis rutetiden
+    // gjennomstreket når avviket er minst ett helt minutt.
+    // Samme visning brukes for både buss og tog.
+    var expectedTime = currentDir === "arrival"
+      ? safeDate(stop.expectedArrivalTime) || safeDate(stop.expectedDepartureTime)
+      : safeDate(stop.expectedDepartureTime) || safeDate(stop.expectedArrivalTime);
+    var aimedTime = currentDir === "arrival"
+      ? safeDate(stop.aimedArrivalTime) || safeDate(stop.aimedDepartureTime)
+      : safeDate(stop.aimedDepartureTime) || safeDate(stop.aimedArrivalTime);
+
+    var currentTime = expectedTime || aimedTime;
+    var timeDifference = currentTime && aimedTime
+      ? Math.round((currentTime.getTime() - aimedTime.getTime()) / 60000)
+      : 0;
+
+    var currentTimeElement = makeElement(
+      "div",
+      "route-time-current" +
+        (timeDifference > 0 ? " delay" : timeDifference < 0 ? " early" : ""),
+      formatTime(currentTime)
+    );
+    timeColumn.appendChild(currentTimeElement);
+
+    if (timeDifference !== 0 && expectedTime && aimedTime) {
+      timeColumn.appendChild(
+        makeElement("div","route-time-aimed",formatTime(aimedTime))
+      );
+    }
 
     var marker = makeElement("div","route-marker");
     marker.appendChild(makeElement("div","dot"));
@@ -1250,7 +1297,7 @@ function renderStops(trip,container) {
     var platform = getPlatform(stop);
 
     if (platform) {
-      meta.appendChild(makeElement("span","stop-platform","Plattform " + platform));
+      meta.appendChild(makeElement("span","stop-platform","Spor " + platform));
     }
 
     // Forsinkelser vises kun for norske stopp og siste utenlandske stopp.
@@ -1379,7 +1426,7 @@ function renderTrips(trips) {
         makeElement(
           "span",
           "platform",
-          (trip.mode === "rail" ? "Spor " : "Plattform ") +
+          "Spor " +
           trip.platform
         )
       );
@@ -1436,12 +1483,23 @@ function renderDebug(stats,errors) {
         : "Bussterminalen – Buss") +
       "</strong><br>";
 
-    html += "Rådata fra Entur: " + s.raw + "<br>";
+    html += "Datakilde: " + (s.source || (s.mode === "rail" ? "Bane NOR SIRI" : "Entur")) + "<br>";
+    html += "Rådata: " + s.raw + "<br>";
     html += "Operatørtreff: " + s.operatorMatches + "<br>";
     html += "Utenlandske endepunkter: " + s.foreignMatches + "<br>";
     html += "Avvist som innenlandsreise: " + s.rejectedLocal + "<br>";
     html += "Manglende endepunkter: " + s.missingEndpoints + "<br>";
     html += "Viste reiser: " + s.results + "<br>";
+    if (s.smVisits !== undefined) html += "SIRI SM-observasjoner: " + s.smVisits + "<br>";
+    if (s.smError) html += "SIRI SM-tillegg: " + s.smError + "<br>";
+    if (s.archiveFetched !== undefined) html += "Arkivtreff fra D1: " + s.archiveFetched + "<br>";
+    if (s.archiveAdded !== undefined) html += "Arkivreiser lest for tidsberikelse: " + s.archiveAdded + "<br>";
+    if (s.archiveError) html += "D1-arkiv: " + s.archiveError + "<br>";
+    if (s.enturRouteTrips !== undefined) html += "Entur-ruter brukt som grunnlag: " + s.enturRouteTrips + "<br>";
+    if (s.siriTrips !== undefined) html += "Bane NOR SIRI/D1-reiser: " + s.siriTrips + "<br>";
+    if (s.siriMatched !== undefined) html += "Bane NOR-treff koblet til Entur: " + s.siriMatched + "<br>";
+    if (s.enturRouteError) html += "Entur rutestopp: " + s.enturRouteError + "<br>";
+    if (s.etError) html += "Bane NOR ET: " + s.etError + "<br>";
 
     if (s.rejectedExamples.length) {
       html += "<br><strong>Eksempler på avviste reiser:</strong><br>";
@@ -1482,10 +1540,15 @@ function renderDebug(stats,errors) {
 function getTripDuplicateKey(trip) {
   var planned = trip.aimedTime || trip.time;
   var plannedKey = planned ? String(planned.getTime()) : "no-time";
+
+  // Entur kan representere samme tog med ulike linjereferanser
+  // (f.eks. SJ F1 og SJ 70). For tog bruker vi derfor operatør,
+  // endepunkter, dato og planlagt tid som identitet – ikke linjekoden.
+  // For buss beholder vi linjekoden for å skille ulike avganger.
   return [
     trip.mode || "",
     normalize(trip.operator || ""),
-    normalize(trip.line || ""),
+    trip.mode === "bus" ? normalize(trip.line || "") : "",
     normalize(trip.origin || ""),
     normalize(trip.destination || ""),
     normalize(trip.terminal || ""),
@@ -1500,6 +1563,12 @@ function tripDataScore(trip) {
       trip.time.getTime() !== trip.aimedTime.getTime()) score += 100;
   score += (trip.stops || []).length;
   if (trip.platform) score += 2;
+
+  // Ved sammenslåing av tog med ulike aliaser, behold normalt
+  // den lesbare linjekoden (F1/RE20) fremfor en ren tallreferanse (70).
+  if (trip.mode === "rail" && /[A-Za-z]/.test(String(trip.line || ""))) {
+    score += 5;
+  }
   return score;
 }
 
@@ -1547,137 +1616,658 @@ function mergeDuplicateTrip(existing, candidate) {
 // 13. HOVEDFUNKSJON
 // ==========================================
 
+// ==========================================
+// 13. BANE NOR SIRI + ENTUR BUSS
+// Tog hentes fra SIRI Estimated Timetable (ET),
+// sanntidsobservasjoner fra SIRI Stop Monitoring (SM).
+// Buss fortsetter uendret via Entur GraphQL.
+// ==========================================
+
+function xmlLocalName(node) {
+  return node && (node.localName || node.nodeName || "").split(":").pop();
+}
+
+function xmlChildren(node, name) {
+  if (!node) return [];
+  return Array.prototype.filter.call(node.getElementsByTagName("*"), function(el) {
+    return xmlLocalName(el) === name;
+  });
+}
+
+function xmlFirst(node, name) {
+  var found = xmlChildren(node, name);
+  return found.length ? found[0] : null;
+}
+
+function xmlText(node, name) {
+  var el = xmlFirst(node, name);
+  return el ? String(el.textContent || "").trim() : "";
+}
+
+function parseSiriXml(text) {
+  var doc = new DOMParser().parseFromString(text, "text/xml");
+  if (doc.getElementsByTagName("parsererror").length) {
+    throw new Error("Bane NOR returnerte ugyldig XML.");
+  }
+  var status = xmlFirst(doc, "Status");
+  if (status && String(status.textContent).trim().toLowerCase() === "false") {
+    throw new Error("Bane NOR SIRI rapporterte Status=false.");
+  }
+  return doc;
+}
+
+function siriCallToStop(call, position) {
+  var stopRef = xmlText(call, "StopPointRef");
+  var stopName = xmlText(call, "StopPointName") || stopRef || "Ukjent stopp";
+  var quay = {
+    id:stopRef,
+    name:stopName,
+    publicCode:xmlText(call, "ArrivalPlatformName") || xmlText(call, "DeparturePlatformName") || "",
+    stopPlace:{ id:stopRef, name:stopName }
+  };
+  var aimedArrival = xmlText(call, "AimedArrivalTime");
+  var expectedArrival = xmlText(call, "ExpectedArrivalTime");
+  var actualArrival = xmlText(call, "ActualArrivalTime");
+  var aimedDeparture = xmlText(call, "AimedDepartureTime");
+  var expectedDeparture = xmlText(call, "ExpectedDepartureTime");
+  var actualDeparture = xmlText(call, "ActualDepartureTime");
+  // Registrerte faktiske tider brukes som passerte tider. Prognosetider
+  // kommer fra Expected*Time; rutetidene beholdes separat i Aimed*Time.
+  return {
+    stopPositionInPattern:position,
+    aimedArrivalTime:aimedArrival || null,
+    expectedArrivalTime:expectedArrival || actualArrival || null,
+    actualArrivalTime:actualArrival || null,
+    aimedDepartureTime:aimedDeparture || null,
+    expectedDepartureTime:expectedDeparture || actualDeparture || null,
+    actualDepartureTime:actualDeparture || null,
+    quay:quay
+  };
+}
+
+function siriJourneyStops(journey) {
+  var calls = [];
+  var recorded = xmlFirst(journey, "RecordedCalls");
+  var estimated = xmlFirst(journey, "EstimatedCalls");
+  [recorded, estimated].forEach(function(group) {
+    if (!group) return;
+    Array.prototype.forEach.call(group.children, function(call) {
+      var tag = xmlLocalName(call);
+      if (tag !== "RecordedCall" && tag !== "EstimatedCall") return;
+      calls.push(siriCallToStop(call, calls.length));
+    });
+  });
+  // Fjern samme stopp hvis det finnes i både RecordedCalls og EstimatedCalls.
+  var unique = [];
+  var byRef = {};
+  calls.forEach(function(stop) {
+    var key = (stop.quay.id || normalize(getStopName(stop))) + "|" +
+      (stop.aimedArrivalTime || stop.aimedDepartureTime || "");
+    if (byRef[key] === undefined) {
+      byRef[key] = unique.length;
+      stop.stopPositionInPattern = unique.length;
+      unique.push(stop);
+    } else {
+      var target = unique[byRef[key]];
+      ["expectedArrivalTime","actualArrivalTime","expectedDepartureTime","actualDepartureTime",
+       "aimedArrivalTime","aimedDepartureTime"].forEach(function(field) {
+        if (!target[field] && stop[field]) target[field] = stop[field];
+      });
+      if (!target.quay.publicCode && stop.quay.publicCode) target.quay.publicCode = stop.quay.publicCode;
+    }
+  });
+  return unique;
+}
+
+function isOsloSStop(stop) {
+  var name = normalize(getStopName(stop));
+  var ref = normalize(stop && stop.quay ? stop.quay.id : "");
+  return name === "oslo s" || name.indexOf("oslo sentral") >= 0 || ref === "osl";
+}
+
+function siriOperatorName(operatorRef) {
+  var code = String(operatorRef || "").toUpperCase();
+  var names = { SJ:"SJ", SNT:"Snälltåget", VY:"Vy", GAG:"Go-Ahead", FLX:"FlixTrain" };
+  return names[code] || (code ? "Øvrig" : "Togoperatør");
+}
+
+function parseSiriEstimatedTimetable(doc, options) {
+  options = options || {};
+  var journeys = xmlChildren(doc, "EstimatedVehicleJourney");
+  var trips = [];
+  var stats = {
+    mode:"rail", source:"Bane NOR SIRI ET", raw:journeys.length,
+    operatorMatches:journeys.length, foreignMatches:0, rejectedLocal:0,
+    missingEndpoints:0, results:0, rejectedExamples:[]
+  };
+  var windowStart = currentStart.getTime();
+  var windowEnd = windowStart + WINDOW_SECONDS * 1000;
+
+  journeys.forEach(function(journey) {
+    if (xmlText(journey, "Cancellation").toLowerCase() === "true") return;
+    var stops = siriJourneyStops(journey);
+    if (stops.length < 2) { stats.missingEndpoints++; return; }
+
+    var origin = xmlText(journey, "OriginName") || getStopName(stops[0]);
+    var destination = xmlText(journey, "DestinationName") || getStopName(stops[stops.length - 1]);
+    // SIRI brukes bare til å berike Entur-reiser med tider.
+    // Ikke filtrer på SIRIs OriginName/DestinationName her:
+    // disse kan være ufullstendige (f.eks. Halden i stedet for Göteborg).
+    // Entur avgjør hvilke utenlandske reiser som skal vises.
+
+    var osloIndex = -1;
+    for (var i = 0; i < stops.length; i++) {
+      if (isOsloSStop(stops[i])) { osloIndex = i; break; }
+    }
+    if (osloIndex < 0) return;
+    var osloStop = stops[osloIndex];
+    var expected = currentDir === "arrival"
+      ? (osloStop.expectedArrivalTime || osloStop.expectedDepartureTime)
+      : (osloStop.expectedDepartureTime || osloStop.expectedArrivalTime);
+    var aimed = currentDir === "arrival"
+      ? (osloStop.aimedArrivalTime || osloStop.aimedDepartureTime)
+      : (osloStop.aimedDepartureTime || osloStop.aimedArrivalTime);
+    var time = safeDate(expected || aimed);
+    var aimedTime = safeDate(aimed);
+    if (!time || time.getTime() < windowStart || time.getTime() >= windowEnd) return;
+
+    var line = xmlText(journey, "LineRef");
+    var operatorRef = xmlText(journey, "OperatorRef");
+    var direction = xmlText(journey, "DirectionName");
+    var vehicleRef = xmlText(journey, "VehicleRef");
+    var serviceRef = xmlText(journey, "DatedVehicleJourneyRef");
+    stats.foreignMatches++;
+
+    trips.push({
+      id:"siri|" + (serviceRef || vehicleRef || line) + "|" + time.toISOString(),
+      serviceJourneyId:serviceRef,
+      serviceDate:(serviceRef.split(":").pop() || ""),
+      operator:siriOperatorName(operatorRef),
+      line:line,
+      mode:"rail",
+      origin:origin,
+      destination:destination,
+      title:currentDir === "arrival" ? "Fra " + origin : "Til " + destination,
+      subtitle:currentDir === "arrival" ? "Til Oslo S" : "Fra Oslo S",
+      terminal:"Oslo S",
+      platform:osloStop.quay.publicCode || "",
+      time:time,
+      aimedTime:aimedTime,
+      realtime:!!expected && !!aimed && expected !== aimed,
+      stops:stops,
+      siriLineRef:line,
+      siriOrigin:origin,
+      siriDestination:destination,
+      siriDirection:direction
+    });
+  });
+  stats.results = trips.length;
+  return { trips:trips, stats:stats };
+}
+
+function parseSiriStopMonitoring(doc) {
+  var visits = xmlChildren(doc, "MonitoredStopVisit");
+  var observations = [];
+  visits.forEach(function(visit) {
+    var vehicle = xmlFirst(visit, "MonitoredVehicleJourney");
+    if (!vehicle) return;
+    var call = xmlFirst(vehicle, "MonitoredCall");
+    if (!call) return;
+    observations.push({
+      line:xmlText(vehicle, "LineRef"),
+      origin:xmlText(vehicle, "OriginName"),
+      destination:xmlText(vehicle, "DestinationName"),
+      aimedArrivalTime:xmlText(call, "AimedArrivalTime"),
+      actualArrivalTime:xmlText(call, "ActualArrivalTime"),
+      aimedDepartureTime:xmlText(call, "AimedDepartureTime"),
+      actualDepartureTime:xmlText(call, "ActualDepartureTime"),
+      arrivalPlatform:xmlText(call, "ArrivalPlatformName"),
+      departurePlatform:xmlText(call, "DeparturePlatformName"),
+      arrivalStatus:xmlText(call, "ArrivalStatus"),
+      departureStatus:xmlText(call, "DepartureStatus"),
+      vehicleAtStop:xmlText(call, "VehicleAtStop").toLowerCase() === "true"
+    });
+  });
+  return observations;
+}
+
+function overlayStopMonitoring(trips, observations) {
+  var nowMs = Date.now();
+  trips.forEach(function(trip) {
+    var match = observations.find(function(obs) {
+      return normalize(obs.line) === normalize(trip.siriLineRef) &&
+        normalize(obs.origin) === normalize(trip.siriOrigin) &&
+        normalize(obs.destination) === normalize(trip.siriDestination);
+    });
+    if (!match) return;
+    var stop = trip.stops.find(isOsloSStop);
+    if (!stop) return;
+    var actualRaw = currentDir === "arrival" ? match.actualArrivalTime : match.actualDepartureTime;
+    var aimedRaw = currentDir === "arrival" ? match.aimedArrivalTime : match.aimedDepartureTime;
+    var actualDate = safeDate(actualRaw);
+    // SM Actual* brukes bare når tidspunktet faktisk er nå/passert, ikke som
+    // en fremtidig prognose. Fremtidige tider hentes fra ET Expected*.
+    if (actualDate && actualDate.getTime() <= nowMs + 120000) {
+      if (currentDir === "arrival") stop.expectedArrivalTime = actualRaw;
+      else stop.expectedDepartureTime = actualRaw;
+      trip.time = actualDate;
+      trip.realtime = true;
+    }
+    var platform = currentDir === "arrival" ? match.arrivalPlatform : match.departurePlatform;
+    if (platform) {
+      stop.quay.publicCode = platform;
+      trip.platform = platform;
+    }
+    if (!trip.aimedTime && aimedRaw) trip.aimedTime = safeDate(aimedRaw);
+  });
+}
+
+function fetchSiri(path) {
+  return fetch(BANENOR_PROXY + path, { method:"GET", cache:"no-store" })
+    .then(function(response) {
+      if (!response.ok) throw new Error("Bane NOR proxy HTTP " + response.status);
+      return response.text();
+    })
+    .then(parseSiriXml);
+}
+
+// Hent arkiverte ET-reiser for samme seks-timersperiode som visningen.
+// XML-fragmentene lagres per EstimatedVehicleJourney i D1. Eventuelle
+// prefikser fjernes fra elementnavn før fragmentene pakkes i ett XML-dokument,
+// slik at også fragmenter med arvede namespace-deklarasjoner kan leses.
+function fetchArchivedBaneNorTrains() {
+  var end = new Date(currentStart.getTime() + WINDOW_SECONDS * 1000);
+  var params = new URLSearchParams({
+    start:currentStart.toISOString(),
+    end:end.toISOString()
+  });
+
+  return fetch(BANENOR_ARCHIVE + "?" + params.toString(), {
+    method:"GET",
+    cache:"no-store"
+  }).then(function(response) {
+    if (!response.ok) throw new Error("D1-arkiv HTTP " + response.status);
+    return response.json();
+  }).then(function(data) {
+    if (!data || data.status !== "ok" || !Array.isArray(data.journeys)) {
+      throw new Error("Uventet svar fra D1-arkivet.");
+    }
+
+    var fragments = data.journeys.map(function(row) {
+      return row && typeof row.journey_xml === "string" ? row.journey_xml : "";
+    }).filter(Boolean).map(function(xml) {
+      return xml.replace(/(<\/?)[A-Za-z_][\w.-]*:([A-Za-z_][\w.-]*)(?=[\s/>])/g, "$1$2");
+    });
+
+    if (!fragments.length) {
+      return {
+        trips:[],
+        stats:{ raw:0, results:0, archiveFetched:0, archiveAdded:0 }
+      };
+    }
+
+    var archivedDoc = parseSiriXml("<Archive>" + fragments.join("") + "</Archive>");
+    var parsed = parseSiriEstimatedTimetable(archivedDoc);
+    parsed.stats.archiveFetched = data.count || data.journeys.length;
+    parsed.stats.archiveAdded = parsed.trips.length;
+    return parsed;
+  });
+}
+
+
+// Entur brukes som komplett rutekart for togene (inkludert utenlandske stopp).
+// Bane NOR SIRI ET/SM er fortsatt fasit for sanntid, forsinkelser og faktiske tider.
+function canonicalTrainStopName(stop) {
+  var name = normalize(getStopName(stop));
+  name = name
+    .replace(/\bcentralstation(en)?\b/g, "")
+    .replace(/\bcentral(station)?\b/g, "")
+    .replace(/\bstation\b/g, "")
+    .replace(/\bstasjon\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (name === "oslo sentralstasjon" || name === "oslo sentral") return "oslo s";
+  return name;
+}
+
+function trainStopsMatch(a,b) {
+  var left = canonicalTrainStopName(a);
+  var right = canonicalTrainStopName(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  return left.length >= 5 && right.length >= 5 &&
+    (left.indexOf(right) >= 0 || right.indexOf(left) >= 0);
+}
+
+function trainTripPlannedTime(trip) {
+  return trip && (trip.aimedTime || trip.time) || null;
+}
+
+function findEnturRouteForSiriTrip(siriTrip, routeTrips) {
+  var siriTime = trainTripPlannedTime(siriTrip);
+  var siriLine = normalize(siriTrip.line || "");
+  var best = null;
+  var bestScore = Infinity;
+
+  routeTrips.forEach(function(routeTrip) {
+    var routeTime = trainTripPlannedTime(routeTrip);
+    if (!siriTime || !routeTime) return;
+
+    var minutes = Math.abs(siriTime.getTime() - routeTime.getTime()) / 60000;
+    if (minutes > 45) return;
+
+    var routeLine = normalize(routeTrip.line || "");
+    var lineMatch = !!siriLine && !!routeLine && siriLine === routeLine;
+    var originMatch = trainStopsMatch(
+      { quay:{ stopPlace:{ name:routeTrip.origin } } },
+      { quay:{ stopPlace:{ name:siriTrip.origin } } }
+    );
+    var destinationMatch = trainStopsMatch(
+      { quay:{ stopPlace:{ name:routeTrip.destination } } },
+      { quay:{ stopPlace:{ name:siriTrip.destination } } }
+    );
+
+    // Primært samme linje + samme planlagte Oslo-tid.
+    // Hvis linjekodene avviker, kreves samsvar på begge endestasjonene.
+    if (!lineMatch && !(originMatch && destinationMatch && minutes <= 15)) return;
+    if (lineMatch && !(originMatch || destinationMatch) && minutes > 5) return;
+
+    var score = minutes + (lineMatch ? 0 : 20) -
+      (originMatch ? 3 : 0) - (destinationMatch ? 3 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = routeTrip;
+    }
+  });
+
+  return best;
+}
+
+function overlaySiriTimesOnEnturRoute(routeTrip, siriTrip) {
+  // Behold Enturs komplette stoppestedliste, men bruk Bane NORs tider.
+  routeTrip.enturRouteMatched = true;
+  routeTrip.time = siriTrip.time || routeTrip.time;
+  routeTrip.aimedTime = siriTrip.aimedTime || routeTrip.aimedTime;
+  // Bruk Bane NORs operatør- og linjereferanse, ikke Enturs generiske kategori.
+  routeTrip.operator = siriTrip.operator || routeTrip.operator;
+  routeTrip.line = siriTrip.line || routeTrip.line;
+  routeTrip.platform = siriTrip.platform || routeTrip.platform;
+  routeTrip.realtime = siriTrip.realtime || routeTrip.realtime;
+  routeTrip.siriLineRef = siriTrip.siriLineRef || siriTrip.line || "";
+  routeTrip.siriOrigin = siriTrip.siriOrigin || siriTrip.origin || "";
+  routeTrip.siriDestination = siriTrip.siriDestination || siriTrip.destination || "";
+
+  (routeTrip.stops || []).forEach(function(routeStop) {
+    var matches = (siriTrip.stops || []).filter(function(siriStop) {
+      return trainStopsMatch(routeStop, siriStop);
+    });
+    if (!matches.length) return;
+
+    // Velg SIRI-stoppet med nærmest rutetid når en stasjon forekommer flere ganger.
+    var routeAimed = safeDate(routeStop.aimedArrivalTime) ||
+      safeDate(routeStop.aimedDepartureTime);
+    var chosen = matches[0];
+    if (routeAimed && matches.length > 1) {
+      var bestDelta = Infinity;
+      matches.forEach(function(candidate) {
+        var candidateAimed = safeDate(candidate.aimedArrivalTime) ||
+          safeDate(candidate.aimedDepartureTime);
+        var delta = candidateAimed
+          ? Math.abs(candidateAimed.getTime() - routeAimed.getTime())
+          : Infinity;
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          chosen = candidate;
+        }
+      });
+    }
+
+    [
+      "aimedArrivalTime","expectedArrivalTime","actualArrivalTime",
+      "aimedDepartureTime","expectedDepartureTime","actualDepartureTime"
+    ].forEach(function(field) {
+      if (chosen[field]) routeStop[field] = chosen[field];
+    });
+
+    if (chosen.quay && chosen.quay.publicCode) {
+      routeStop.quay.publicCode = chosen.quay.publicCode;
+    }
+  });
+
+  return routeTrip;
+}
+
+function mergeSiriJourneyDuplicates(trips) {
+  var byKey = {};
+  trips.forEach(function(trip) {
+    var key = getTripDuplicateKey(trip);
+    if (!byKey[key]) byKey[key] = trip;
+    else byKey[key] = mergeDuplicateTrip(byKey[key], trip);
+  });
+  return Object.keys(byKey).map(function(key) { return byKey[key]; });
+}
+
+function siriEnturMatchScore(siriTrip, routeTrip) {
+  var siriTime = trainTripPlannedTime(siriTrip);
+  var routeTime = trainTripPlannedTime(routeTrip);
+  if (!siriTime || !routeTime) return Infinity;
+
+  var minutes = Math.abs(siriTime.getTime() - routeTime.getTime()) / 60000;
+  if (minutes > 45) return Infinity;
+
+  var siriLine = normalize(siriTrip.line || "");
+  var routeLine = normalize(routeTrip.line || "");
+  var lineMatch = !!siriLine && !!routeLine && siriLine === routeLine;
+
+  var originMatch = trainStopsMatch(
+    { quay:{ stopPlace:{ name:routeTrip.origin } } },
+    { quay:{ stopPlace:{ name:siriTrip.origin } } }
+  );
+  var destinationMatch = trainStopsMatch(
+    { quay:{ stopPlace:{ name:routeTrip.destination } } },
+    { quay:{ stopPlace:{ name:siriTrip.destination } } }
+  );
+
+  // Oslo-endepunktet må stemme. Det andre endepunktet fra SIRI kan
+  // være forkortet/feil (f.eks. Halden), så Entur beholder ruteidentiteten.
+  var osloEndpointMatch = currentDir === "arrival"
+    ? destinationMatch
+    : originMatch;
+
+  if (lineMatch && osloEndpointMatch) {
+    return minutes - 5;
+  }
+
+  // Reserve ved avvikende linjereferanser: begge endepunkter må stemme.
+  if (!lineMatch && originMatch && destinationMatch && minutes <= 15) {
+    return minutes + 20;
+  }
+
+  return Infinity;
+}
+
+function combineEnturRoutesWithBaneNorTimes(routeTrips, siriTrips) {
+  var output = [];
+  var usedSiri = [];
+  var matched = 0;
+
+  // Entur er fasit for hvilke utenlandske tog som skal vises og for hele ruten.
+  // Bane NOR SIRI/arkivet supplerer bare med sanntid, faktiske tider og spor.
+  routeTrips.forEach(function(routeTrip) {
+    var bestSiri = null;
+    var bestScore = Infinity;
+
+    siriTrips.forEach(function(siriTrip) {
+      if (usedSiri.indexOf(siriTrip) >= 0) return;
+      var score = siriEnturMatchScore(siriTrip, routeTrip);
+      if (score < bestScore) {
+        bestScore = score;
+        bestSiri = siriTrip;
+      }
+    });
+
+    if (bestSiri) {
+      usedSiri.push(bestSiri);
+      overlaySiriTimesOnEnturRoute(routeTrip, bestSiri);
+      matched++;
+    }
+
+    // Aldri dropp en Entur-reise bare fordi SIRI ikke hadde et samsvar.
+    output.push(routeTrip);
+  });
+
+  return { trips:output, matched:matched };
+}
+
+function fetchBaneNorTrains() {
+  var etPath = "/siri/et?PreviewInterval=PT360M";
+  var visitType = currentDir === "arrival" ? "arrivals" : "departures";
+  var smPath = "/siri/sm?MonitoringRef=OSL&PreviewInterval=PT360M&StopVisitTypes=" +
+    visitType + "&MaximumStopVisits=300";
+
+  return Promise.allSettled([
+    // Entur bestemmer togutvalget og komplette stoppesteder.
+    fetchStopCalls(STOP_OSLO_S,"rail"),
+    fetchSiri(etPath),
+    fetchSiri(smPath),
+    fetchArchivedBaneNorTrains()
+  ]).then(function(results) {
+    var routeResult = results[0];
+    var etResult = results[1];
+    var smResult = results[2];
+    var archiveResult = results[3];
+
+    if (routeResult.status !== "fulfilled") {
+      throw new Error("Entur kunne ikke hente togrutene: " +
+        (routeResult.reason && routeResult.reason.message
+          ? routeResult.reason.message : String(routeResult.reason)));
+    }
+
+    var routeParsed = routeResult.value;
+    var routeTrips = routeParsed.trips || [];
+    var siriTrips = [];
+    var stats = {
+      mode:"rail",
+      source:"Entur (togutvalg og komplett rute) + Bane NOR SIRI/D1 (tider)",
+      raw:routeParsed.stats.raw || 0,
+      operatorMatches:routeParsed.stats.operatorMatches || 0,
+      foreignMatches:routeParsed.stats.foreignMatches || 0,
+      rejectedLocal:routeParsed.stats.rejectedLocal || 0,
+      missingEndpoints:routeParsed.stats.missingEndpoints || 0,
+      results:routeTrips.length,
+      rejectedExamples:routeParsed.stats.rejectedExamples || [],
+      enturRouteTrips:routeTrips.length,
+      siriTrips:0,
+      siriMatched:0,
+      archiveFetched:0,
+      archiveAdded:0
+    };
+
+    if (etResult.status === "fulfilled") {
+      var liveParsed = parseSiriEstimatedTimetable(etResult.value, { includeAllOslo:true });
+      siriTrips = siriTrips.concat(liveParsed.trips || []);
+      stats.siriLive = liveParsed.trips ? liveParsed.trips.length : 0;
+    } else {
+      stats.etError = etResult.reason && etResult.reason.message
+        ? etResult.reason.message : String(etResult.reason);
+    }
+
+    if (archiveResult.status === "fulfilled") {
+      var archived = archiveResult.value;
+      siriTrips = siriTrips.concat(archived.trips || []);
+      stats.archiveFetched = archived.stats.archiveFetched || 0;
+      stats.archiveAdded = archived.trips ? archived.trips.length : 0;
+    } else {
+      stats.archiveError = archiveResult.reason && archiveResult.reason.message
+        ? archiveResult.reason.message : String(archiveResult.reason);
+    }
+
+    // Samle flere ET-snapshots for samme reise før tidene flettes inn i Entur.
+    siriTrips = mergeSiriJourneyDuplicates(siriTrips);
+
+    if (smResult.status === "fulfilled") {
+      var observations = parseSiriStopMonitoring(smResult.value);
+      overlayStopMonitoring(siriTrips, observations);
+      stats.smVisits = observations.length;
+    } else {
+      stats.smError = smResult.reason && smResult.reason.message
+        ? smResult.reason.message : String(smResult.reason);
+    }
+
+    var combined = combineEnturRoutesWithBaneNorTimes(routeTrips, siriTrips);
+    stats.siriTrips = siriTrips.length;
+    stats.siriMatched = combined.matched;
+    stats.results = combined.trips.length;
+
+    // SIRI/arkiv er tilleggskilder. Entur-rutene vises fortsatt selv om
+    // SIRI eller D1 midlertidig ikke svarer.
+    return { trips:combined.trips, stats:stats };
+  });
+}
+
 function loadData() {
-
   var thisRequest = ++requestNumber;
-
   var status = document.getElementById("statusText");
-
   formatPeriod();
-
-  showMessage("Henter ruter fra Entur...");
-
+  showMessage("Henter tog fra Bane NOR og busser fra Entur...");
   status.textContent = "Henter data...";
 
   var tasks = [];
-
   if (currentMode === "all" || currentMode === "rail") {
-    tasks.push({
-      mode:"rail",
-      promise:fetchStopCalls(STOP_OSLO_S,"rail")
-    });
+    tasks.push({ mode:"rail", promise:fetchBaneNorTrains() });
   }
-
   if (currentMode === "all" || currentMode === "bus") {
-    tasks.push({
-      mode:"bus",
-      promise:fetchStopCalls(STOP_BUSSTERMINAL,"bus")
-    });
+    tasks.push({ mode:"bus", promise:fetchStopCalls(STOP_BUSSTERMINAL,"bus") });
   }
 
-  Promise.allSettled(
-    tasks.map(function(task) {
-      return task.promise;
+  Promise.allSettled(tasks.map(function(task) { return task.promise; }))
+    .then(function(results) {
+      if (thisRequest !== requestNumber) return;
+      var trips = [];
+      var stats = [];
+      var errors = [];
+      results.forEach(function(result,index) {
+        if (result.status === "fulfilled") {
+          trips = trips.concat(result.value.trips);
+          stats.push(result.value.stats);
+        } else {
+          errors.push(tasks[index].mode + ": " + result.reason.message);
+        }
+      });
+
+      var uniqueByTrip = {};
+      var duplicateCount = 0;
+      trips.forEach(function(trip) {
+        var key = getTripDuplicateKey(trip);
+        if (!uniqueByTrip[key]) uniqueByTrip[key] = trip;
+        else {
+          duplicateCount++;
+          uniqueByTrip[key] = mergeDuplicateTrip(uniqueByTrip[key], trip);
+        }
+      });
+      trips = Object.keys(uniqueByTrip).map(function(key) { return uniqueByTrip[key]; });
+      trips.sort(function(a,b) { return a.time - b.time; });
+
+      var busCount = trips.filter(function(trip) { return trip.mode === "bus"; }).length;
+      var trainCount = trips.filter(function(trip) { return trip.mode === "rail"; }).length;
+      lastLoadSummary = { buses:busCount, trains:trainCount, duplicates:duplicateCount };
+      if (stats.length > 0) lastSuccessfulLoadAt = new Date();
+      status.innerHTML = '<span class="count-bus">BUSS ' + busCount + '</span>' +
+        '<span class="count-rail">TOG ' + trainCount + '</span>';
+      renderTrips(trips);
+      renderDebug(stats,errors);
+      if (errors.length && stats.length === 0) {
+        status.textContent = "Kunne ikke hente data";
+        showMessage("Bane NOR eller Entur kunne ikke levere data. Se teknisk informasjon.");
+      } else if (errors.length) {
+        status.textContent += " • Noen data mangler";
+      }
     })
-  )
-
-  .then(function(results) {
-
-    if (thisRequest !== requestNumber) return;
-
-    var trips = [];
-    var stats = [];
-    var errors = [];
-
-    results.forEach(function(result,index) {
-
-      if (result.status === "fulfilled") {
-        trips = trips.concat(result.value.trips);
-        stats.push(result.value.stats);
-      } else {
-        errors.push(
-          tasks[index].mode + ": " +
-          result.reason.message
-        );
-      }
-
+    .catch(function(error) {
+      if (thisRequest !== requestNumber) return;
+      status.textContent = "Feil ved henting";
+      showMessage(error.message);
     });
-
-    // Slå sammen samme tog/buss selv om Entur har ulike interne ID-er.
-    var uniqueByTrip = {};
-    var duplicateCount = 0;
-
-    trips.forEach(function(trip) {
-      var key = getTripDuplicateKey(trip);
-      if (!uniqueByTrip[key]) {
-        uniqueByTrip[key] = trip;
-      } else {
-        duplicateCount++;
-        uniqueByTrip[key] = mergeDuplicateTrip(uniqueByTrip[key], trip);
-      }
-    });
-
-    trips = Object.keys(uniqueByTrip).map(function(key) {
-      return uniqueByTrip[key];
-    });
-
-    trips.sort(function(a,b) {
-      return a.time - b.time;
-    });
-
-    var label = currentDir === "arrival"
-      ? "ankomster"
-      : "avganger";
-
-    var totalRaw = stats.reduce(function(sum,s) {
-      return sum + s.raw;
-    },0);
-
-    var busCount = trips.filter(function(trip) {
-      return trip.mode === "bus";
-    }).length;
-    var trainCount = trips.filter(function(trip) {
-      return trip.mode === "rail";
-    }).length;
-
-    lastLoadSummary = {
-      buses:busCount,
-      trains:trainCount,
-      duplicates:duplicateCount
-    };
-
-    if (stats.length > 0) {
-      lastSuccessfulLoadAt = new Date();
-    }
-
-    // Øverst vises bare antall busser og tog i valgt tidsrom.
-    status.innerHTML =
-      '<span class="count-bus">BUSS ' + busCount + '</span>' +
-      '<span class="count-rail">TOG ' + trainCount + '</span>';
-
-    renderTrips(trips);
-    renderDebug(stats,errors);
-
-    if (errors.length && stats.length === 0) {
-      status.textContent = "Kunne ikke hente data";
-      showMessage("Entur kunne ikke levere data. Se teknisk informasjon.");
-    }
-
-    if (errors.length && stats.length > 0) {
-      status.textContent += " • Noen data mangler";
-    }
-
-  })
-
-  .catch(function(error) {
-
-    if (thisRequest !== requestNumber) return;
-
-    status.textContent = "Feil ved henting";
-    showMessage(error.message);
-
-  });
-
 }
 
 
