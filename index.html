@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Utenlandstrafikk Oslo – V28</title>
+<title>Utenlandstrafikk Oslo – V30</title>
 
 <style>
 :root {
@@ -1489,6 +1489,9 @@ function renderDebug(stats,errors) {
     html += "Utenlandske endepunkter: " + s.foreignMatches + "<br>";
     html += "Avvist som innenlandsreise: " + s.rejectedLocal + "<br>";
     html += "Manglende endepunkter: " + s.missingEndpoints + "<br>";
+    if (s.rejectedTimeOutliers !== undefined) {
+      html += "Avvist SIRI-treff med urimelig tidsavvik: " + s.rejectedTimeOutliers + "<br>";
+    }
     html += "Viste reiser: " + s.results + "<br>";
     if (s.smVisits !== undefined) html += "SIRI SM-observasjoner: " + s.smVisits + "<br>";
     if (s.smError) html += "SIRI SM-tillegg: " + s.smError + "<br>";
@@ -1738,7 +1741,8 @@ function parseSiriEstimatedTimetable(doc, options) {
   var stats = {
     mode:"rail", source:"Bane NOR SIRI ET", raw:journeys.length,
     operatorMatches:journeys.length, foreignMatches:0, rejectedLocal:0,
-    missingEndpoints:0, results:0, rejectedExamples:[]
+    missingEndpoints:0, results:0, rejectedExamples:[],
+    rejectedTimeOutliers:0
   };
   var windowStart = currentStart.getTime();
   var windowEnd = windowStart + WINDOW_SECONDS * 1000;
@@ -1769,6 +1773,23 @@ function parseSiriEstimatedTimetable(doc, options) {
       : (osloStop.aimedDepartureTime || osloStop.aimedArrivalTime);
     var time = safeDate(expected || aimed);
     var aimedTime = safeDate(aimed);
+
+    // SIRI kan inneholde en registrert faktisk tid fra en annen/eldre
+    // passering i samme datasett. Dersom forventet/faktisk Oslo-tid ligger
+    // mer enn 90 minutter fra rutetiden, skal denne reisen IKKE brukes til
+    // å berike Entur. Entur beholder da sin egen tid og stoppestedliste.
+    // Dette hindrer bl.a. at et tog kl. 16:08 får Oslo-tid fra toget kl. 13:24.
+    if (time && aimedTime &&
+        Math.abs(time.getTime() - aimedTime.getTime()) > 90 * 60 * 1000) {
+      stats.rejectedTimeOutliers++;
+      if (stats.rejectedExamples.length < 8) {
+        stats.rejectedExamples.push(
+          origin + " → " + destination + " (SIRI-tid avviker over 90 min fra rutetid)"
+        );
+      }
+      return;
+    }
+
     if (!time || time.getTime() < windowStart || time.getTime() >= windowEnd) return;
 
     var line = xmlText(journey, "LineRef");
@@ -1834,26 +1855,53 @@ function parseSiriStopMonitoring(doc) {
 function overlayStopMonitoring(trips, observations) {
   var nowMs = Date.now();
   trips.forEach(function(trip) {
+    var tripAimed = safeDate(trip.aimedTime);
     var match = observations.find(function(obs) {
-      return normalize(obs.line) === normalize(trip.siriLineRef) &&
-        normalize(obs.origin) === normalize(trip.siriOrigin) &&
-        normalize(obs.destination) === normalize(trip.siriDestination);
+      if (normalize(obs.line) !== normalize(trip.siriLineRef) ||
+          normalize(obs.origin) !== normalize(trip.siriOrigin) ||
+          normalize(obs.destination) !== normalize(trip.siriDestination)) {
+        return false;
+      }
+
+      // LineRef + origin + destination are NOT unique: two SJ F1 trains
+      // can run the same route on the same day. Match the SM observation
+      // to this specific departure/arrival using its Aimed* Oslo time.
+      var obsAimedRaw = currentDir === "arrival"
+        ? (obs.aimedArrivalTime || obs.aimedDepartureTime)
+        : (obs.aimedDepartureTime || obs.aimedArrivalTime);
+      var obsAimed = safeDate(obsAimedRaw);
+      if (!tripAimed || !obsAimed) return false;
+
+      return Math.abs(obsAimed.getTime() - tripAimed.getTime()) <= 15 * 60 * 1000;
     });
     if (!match) return;
+
     var stop = trip.stops.find(isOsloSStop);
     if (!stop) return;
-    var actualRaw = currentDir === "arrival" ? match.actualArrivalTime : match.actualDepartureTime;
-    var aimedRaw = currentDir === "arrival" ? match.aimedArrivalTime : match.aimedDepartureTime;
+
+    var actualRaw = currentDir === "arrival"
+      ? match.actualArrivalTime : match.actualDepartureTime;
+    var aimedRaw = currentDir === "arrival"
+      ? match.aimedArrivalTime : match.aimedDepartureTime;
     var actualDate = safeDate(actualRaw);
-    // SM Actual* brukes bare når tidspunktet faktisk er nå/passert, ikke som
-    // en fremtidig prognose. Fremtidige tider hentes fra ET Expected*.
-    if (actualDate && actualDate.getTime() <= nowMs + 120000) {
+    var matchedAimed = safeDate(aimedRaw);
+
+    // Extra sikkerhet: SM faktisk-tid må også ligge nær denne avgangens
+    // egen rutetid. Dette hindrer at et tidligere SJ-tog gir et senere tog
+    // en gammel faktisk ankomst (f.eks. 13:14 på toget som skal ankomme 16:08).
+    var actualBelongsToTrip = actualDate && matchedAimed &&
+      Math.abs(actualDate.getTime() - matchedAimed.getTime()) <= 90 * 60 * 1000;
+
+    // SM Actual* brukes bare når tidspunktet faktisk er nå/passert.
+    if (actualBelongsToTrip && actualDate.getTime() <= nowMs + 120000) {
       if (currentDir === "arrival") stop.expectedArrivalTime = actualRaw;
       else stop.expectedDepartureTime = actualRaw;
       trip.time = actualDate;
       trip.realtime = true;
     }
-    var platform = currentDir === "arrival" ? match.arrivalPlatform : match.departurePlatform;
+
+    var platform = currentDir === "arrival"
+      ? match.arrivalPlatform : match.departurePlatform;
     if (platform) {
       stop.quay.publicCode = platform;
       trip.platform = platform;
