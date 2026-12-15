@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Utenlandstrafikk Oslo – V30</title>
+<title>Utenlandstrafikk Oslo – V32 test</title>
 
 <style>
 :root {
@@ -1008,20 +1008,74 @@ function buildTrip(call,mode,stats) {
   });
 
   // Fjern dupliserte stopp.
+  // For tog slår vi sammen samme stasjon når klokkeslettet som vises
+  // i tidslinjen er likt (HH:MM). Ulike quay-/spor-ID-er og sekunder
+  // skal ikke føre til at samme stasjonsbesøk vises flere ganger.
+  // For buss beholdes den opprinnelige identifiseringen uendret.
   var uniqueStops = [];
   var seenStops = {};
 
   stops.forEach(function(stop) {
+    var key;
 
-    var key =
-      (stop.stopPositionInPattern || "") +
-      "|" + getStopName(stop);
+    if (mode === "rail") {
+      var stationKey = canonicalTrainStopName(stop) || normalize(getStopName(stop));
 
-    if (!seenStops[key]) {
-      seenStops[key] = true;
-      uniqueStops.push(stop);
+      // Arvika har en kjent Entur-duplisering: samme tog/stasjonsbesøk
+      // kommer som to quays (spor 1 og 3). For Arvika bruker vi derfor
+      // kun stasjonsnavnet som nøkkel, uavhengig av spor og tidsfelt.
+      // Ingen andre stasjoner påvirkes av dette spesialtilfellet.
+      if (stationKey === "arvika") {
+        key = "arvika";
+      } else {
+        var displayTime = currentDir === "arrival"
+          ? (stop.expectedArrivalTime || stop.aimedArrivalTime ||
+             stop.expectedDepartureTime || stop.aimedDepartureTime)
+          : (stop.expectedDepartureTime || stop.aimedDepartureTime ||
+             stop.expectedArrivalTime || stop.aimedArrivalTime);
+        var parsedDisplayTime = safeDate(displayTime);
+        var minuteKey = parsedDisplayTime
+          ? formatTime(parsedDisplayTime)
+          : "no-time-position:" + (stop.stopPositionInPattern || "");
+        key = stationKey + "|" + minuteKey;
+      }
+    } else {
+      key = (stop.stopPositionInPattern || "") + "|" + getStopName(stop);
     }
 
+    if (seenStops[key] === undefined) {
+      seenStops[key] = uniqueStops.length;
+      uniqueStops.push(Object.assign({}, stop));
+      return;
+    }
+
+    var existing = uniqueStops[seenStops[key]];
+
+    // Fyll eventuelle manglende tider fra den andre representasjonen.
+    [
+      "aimedArrivalTime", "expectedArrivalTime", "actualArrivalTime",
+      "aimedDepartureTime", "expectedDepartureTime", "actualDepartureTime"
+    ].forEach(function(field) {
+      if (!existing[field] && stop[field]) existing[field] = stop[field];
+    });
+
+    // Spor er nyttig på norsk side. Ved motstridende spor på utenlandske
+    // stasjoner skjuler vi sporet i stedet for å velge et vilkårlig spor.
+    var existingPlatform = existing.quay && existing.quay.publicCode
+      ? String(existing.quay.publicCode) : "";
+    var duplicatePlatform = stop.quay && stop.quay.publicCode
+      ? String(stop.quay.publicCode) : "";
+
+    if (mode === "rail" && existing._platformConflict) {
+      existing.quay.publicCode = "";
+    } else if (mode === "rail" && existingPlatform && duplicatePlatform &&
+        existingPlatform !== duplicatePlatform &&
+        getStopCountry(existing) === "foreign") {
+      existing.quay.publicCode = "";
+      existing._platformConflict = true;
+    } else if (!existingPlatform && duplicatePlatform && existing.quay) {
+      existing.quay.publicCode = duplicatePlatform;
+    }
   });
 
   // Viktig: Vis HELE reiseruten, også alle utenlandske stopp.
@@ -1189,6 +1243,44 @@ function getStopTimelineDate(stop) {
 }
 
 function renderStops(trip,container) {
+  // Siste sikkerhetsnett for Arvika:
+  // Entur kan levere samme stasjonsbesøk to ganger (spor 1 og 3).
+  // Dedupliser i visningslaget, etter alle data-/rutesammenslåinger.
+  var stopsToRender = [];
+  var arvikaStopIndex = -1;
+
+  (trip.stops || []).forEach(function(stop) {
+    var stationName = normalize(getStopName(stop))
+      .replace(/\bcentralstation(en)?\b/g, "")
+      .replace(/\bcentral(station)?\b/g, "")
+      .replace(/\bstation\b/g, "")
+      .replace(/\bstasjon\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    var isArvika = trip.mode === "rail" && stationName === "arvika";
+
+    if (!isArvika) {
+      stopsToRender.push(stop);
+      return;
+    }
+
+    if (arvikaStopIndex < 0) {
+      arvikaStopIndex = stopsToRender.length;
+      stopsToRender.push(Object.assign({}, stop));
+      return;
+    }
+
+    // Behold ett Arvika-stopp. Fyll bare manglende tider fra duplikatet.
+    var kept = stopsToRender[arvikaStopIndex];
+    [
+      "aimedArrivalTime", "expectedArrivalTime", "actualArrivalTime",
+      "aimedDepartureTime", "expectedDepartureTime", "actualDepartureTime"
+    ].forEach(function(field) {
+      if (!kept[field] && stop[field]) kept[field] = stop[field];
+    });
+    // Spor 1/3 skal ikke velges eller vises for Arvika.
+    if (kept.quay) kept.quay.publicCode = "";
+  });
   container.appendChild(
     makeElement("div","details-heading","STOPPESTEDER UNDERVEIS")
   );
@@ -1196,7 +1288,7 @@ function renderStops(trip,container) {
   var routeContainer = makeElement("div","route");
   container.appendChild(routeContainer);
 
-  var timeline = trip.stops.map(function(stop) {
+  var timeline = stopsToRender.map(function(stop) {
     return getStopTimelineDate(stop);
   });
   var nowTime = new Date();
@@ -1226,9 +1318,9 @@ function renderStops(trip,container) {
     }
   }
 
-  trip.stops.forEach(function(stop,index) {
+  stopsToRender.forEach(function(stop,index) {
     var isFirst = index === 0;
-    var isLast = index === trip.stops.length - 1;
+    var isLast = index === stopsToRender.length - 1;
     var rowState = "future";
 
     if (activeSegment >= 0) {
@@ -1295,16 +1387,19 @@ function renderStops(trip,container) {
 
     var meta = makeElement("div","stop-meta");
     var platform = getPlatform(stop);
+    var isArvikaRailStop = trip.mode === "rail" &&
+      canonicalTrainStopName(stop) === "arvika";
 
-    if (platform) {
+    // Spor 1/3 er ikke nyttig for Arvika-duplikatet. Skjul spor kun her.
+    if (platform && !isArvikaRailStop) {
       meta.appendChild(makeElement("span","stop-platform","Spor " + platform));
     }
 
     // Forsinkelser vises kun for norske stopp og siste utenlandske stopp.
     var countryHere = getStopCountry(stop);
     var lastForeignIndex = -1;
-    for (var k = 0; k < trip.stops.length; k++) {
-      if (getStopCountry(trip.stops[k]) === "foreign") lastForeignIndex = k;
+    for (var k = 0; k < stopsToRender.length; k++) {
+      if (getStopCountry(stopsToRender[k]) === "foreign") lastForeignIndex = k;
     }
 
     if (countryHere === "norway" || index === lastForeignIndex) {
